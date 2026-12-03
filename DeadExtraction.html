@@ -641,12 +641,12 @@ function propSlowAt(m, x, y) {
 /* ---------- 地图生成 ---------- */
 /* ---------- 建筑类型表：不同建筑 = 不同标志 + 不同内部格局 ---------- */
 var BLD = {
-  hospital: { n: '市立医院', c: '#79b6c4', ic: 'cross',  tag: '医', box: ['medbox', 'medbox', 'cabinet', 'crate'] },
+  hospital: { n: '市立医院', c: '#79b6c4', ic: 'cross',  tag: '医', box: ['medbox', 'medbox', 'nightstand', 'cabinet', 'crate'] },
   police:   { n: '警察局',   c: '#5f7fc4', ic: 'shield', tag: '警', box: ['cabinet', 'cabinet', 'toolbox', 'crate'] },
-  fire:     { n: '消防局',   c: '#c45a44', ic: 'flame',  tag: '消', box: ['toolbox', 'crate', 'cabinet', 'fridge'] },
-  home:     { n: '居民楼',   c: '#5f9450', ic: 'window', tag: '居', box: ['cabinet', 'fridge', 'crate', 'cabinet'] },
-  school:   { n: '校园',     c: '#c2a83c', ic: 'book',   tag: '学', box: ['cabinet', 'crate', 'toolbox', 'cabinet'] },
-  store:    { n: '仓储',     c: '#8f8855', ic: 'crate',  tag: '仓', box: ['crate', 'cabinet', 'toolbox', 'fridge', 'cabinet'] }
+  fire:     { n: '消防局',   c: '#c45a44', ic: 'flame',  tag: '消', box: ['toolbox', 'toolbox', 'crate', 'cabinet', 'fridge'] },
+  home:     { n: '居民楼',   c: '#5f9450', ic: 'window', tag: '居', box: ['wardrobe', 'nightstand', 'fridge', 'crate', 'cabinet'] },
+  school:   { n: '校园',     c: '#c2a83c', ic: 'book',   tag: '学', box: ['cabinet', 'crate', 'toolbox', 'wardrobe'] },
+  store:    { n: '仓储',     c: '#8f8855', ic: 'crate',  tag: '仓', box: ['crate', 'crate', 'cabinet', 'toolbox', 'fridge'] }
 };
 
 /* 画围合房间：矩形边界为墙，内部保持地板，door 为靠走廊一侧的门 */
@@ -968,6 +968,8 @@ function rollLoot(type, cfg) {
     else if (type === 'toolbox') id = r < 0.45 ? pick(['scrap', 'scrap', 'tool']) : (r < 0.8 ? pick(['elec', 'wood']) : 'ammo12');
     else if (type === 'fridge') id = r < 0.55 ? 'food' : (r < 0.85 ? 'water' : 'chem');
     else if (type === 'crate') id = r < 0.38 ? pick(['ammo9', 'ammo12', 'ammo762']) : (r < 0.72 ? pick(['scrap', 'cloth', 'wood']) : (r < 0.86 ? 'fuel' : 'bandage'));
+    else if (type === 'wardrobe') id = r < 0.42 ? pick(['cloth', 'cloth', 'wood']) : (r < 0.72 ? 'scrap' : (r < 0.9 ? 'ammo9' : 'medkit'));
+    else if (type === 'nightstand') id = r < 0.35 ? pick(['food', 'bandage', 'cloth']) : (r < 0.65 ? pick(['scrap', 'cloth', 'elec']) : (r < 0.85 ? pick(['ammo9', 'water']) : pick(['medkit', 'chem'])));
     else id = r < 0.44 ? pick(['scrap', 'cloth']) : (r < 0.72 ? 'food' : (r < 0.88 ? 'ammo9' : pick(['bandage', 'medkit'])));
 
     /* 环境机制：稀有度分层——商业区偏罕见物资（搜刮图）、军事基地偏稀有军械（高收益） */
@@ -1076,7 +1078,7 @@ function genMap(cfg) {
     var dup = false;
     for (var k = 0; k < m.containers.length; k++) if (m.containers[k].tx === cx && m.containers[k].ty === cy) dup = true;
     if (dup) continue;
-    var tp = pick(['cabinet', 'crate', 'toolbox', 'fridge', 'medbox']);
+    var tp = pick(['cabinet', 'crate', 'toolbox', 'fridge', 'medbox', 'wardrobe', 'nightstand']);
     m.containers.push({
       tx: cx, ty: cy, x: cx * TILE + TILE / 2, y: cy * TILE + TILE / 2,
       type: tp, searched: false, prog: 0, loot: rollLoot(tp, cfg)
@@ -1125,7 +1127,7 @@ function genMap(cfg) {
     if (dup2) continue;
     var tp2;
     if (cfg.medBonus && Math.random() < 0.4) tp2 = 'medbox';
-    else tp2 = pick(['cabinet', 'crate', 'toolbox', 'fridge', 'cabinet']);
+    else tp2 = pick(['cabinet', 'crate', 'toolbox', 'fridge', 'cabinet', 'wardrobe', 'nightstand']);
     m.containers.push({
       tx: px2, ty: py2, x: px2 * TILE + TILE / 2, y: py2 * TILE + TILE / 2,
       type: tp2, searched: false, prog: 0, loot: rollLoot(tp2, cfg)
@@ -1681,7 +1683,7 @@ function updateInteract(dt) {
       raid.objective = '搜刮中… ' + Math.round(clamp(c.prog / 1.4, 0, 1) * 100) + '%';
       if (c.prog >= 1.4) { lootContainer(c); }
     } else {
-      raid.tip = '按 E 搜刮 ' + containerName(c.type);
+      raid.tip = '按 E 搜刮 ' + containerName(c.type) + ' · ' + containerHint(c.type);
       if (c.prog > 0) c.prog = Math.max(0, c.prog - dt * 1.5);
     }
     return;
@@ -2192,9 +2194,17 @@ function bloodMoonAction(kind) {
   return true;
 }
 
-function containerName(t) {
-  return { cabinet: '储物柜', fridge: '冰箱', toolbox: '工具箱', medbox: '医疗箱', crate: '货箱' }[t] || '容器';
-}
+var CONTAINER_INFO = {
+  cabinet:    { n: '储物柜', hint: '杂物 / 材料 / 少量弹药' },
+  fridge:     { n: '冰柜',   hint: '食物 / 净水 / 化学品' },
+  toolbox:    { n: '工具箱', hint: '废料 / 工具 / 电子元件' },
+  medbox:     { n: '医疗箱', hint: '绷带 / 急救包 / 药剂' },
+  crate:      { n: '货箱',   hint: '弹药 / 材料 / 燃料' },
+  wardrobe:   { n: '衣柜',   hint: '布料 / 木材 / 杂物' },
+  nightstand: { n: '床头柜', hint: '食物 / 水 / 小件药品' }
+};
+function containerName(t) { return (CONTAINER_INFO[t] && CONTAINER_INFO[t].n) || '容器'; }
+function containerHint(t) { return (CONTAINER_INFO[t] && CONTAINER_INFO[t].hint) || '不明物资'; }
 
 function lootContainer(c) {
   if (typeof SFX !== 'undefined') SFX.loot();
@@ -3435,16 +3445,7 @@ function render() {
     var c = m.containers[ci];
     if (c.x < cam.x - W / 2 - 60 || c.x > cam.x + W / 2 + 60) continue;
     if (c.y < cam.y - H / 2 - 60 || c.y > cam.y + H / 2 + 60) continue;
-    var cc = { cabinet: '#6b5233', fridge: '#4d6270', toolbox: '#7a4a35', medbox: '#7a3d3d', crate: '#6d5a38' }[c.type] || '#6b5233';
-    ctx.fillStyle = c.searched ? '#332c22' : cc;
-    ctx.fillRect(c.x - 11, c.y - 10, 22, 20);
-    ctx.strokeStyle = c.searched ? '#413730' : '#a98a58';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(c.x - 11.5, c.y - 10.5, 23, 21);
-    if (!c.searched) {
-      ctx.fillStyle = '#e8d9a8';
-      ctx.fillRect(c.x - 2, c.y - 3, 4, 6);
-    }
+    drawContainerIcon(ctx, c);
     if (c.prog > 0 && c.prog < 1.4) {
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(c.x - 16, c.y - 24, 32, 4);
@@ -4242,7 +4243,7 @@ UI.lootResult = function () {
   var nm = (pl && pl.c) ? containerName(pl.c.type) : '容器';
   var html = '<div class="panel center" style="max-width:560px">' +
     '<h1 class="title" style="font-size:22px">搜 刮 结 算</h1>' +
-    '<div class="sub">' + nm + ' · 本次所得</div>';
+    '<div class="sub">' + nm + ' · 本次所得' + (pl && pl.c ? ' · ' + containerHint(pl.c.type) : '') + '</div>';
   if (!pl || !pl.rows.length) {
     html += '<div class="muted" style="margin-top:18px">背包负重/格位已满，什么都没能带走。</div>';
   } else {
@@ -4429,6 +4430,149 @@ function storyChainHtml(b) {
       '<span style="color:' + col + '">' + mark + s.n + '</span>';
   }
   return html;
+}
+
+/* ---------- 容器标志性图标：每种家具一眼可辨，符号暗示产出类别 ----------
+   统一约定：未搜刮=饱和色+高光+类别符号；已搜刮=灰暗+半透明斜杠。
+   尺寸约 24×24，居中于容器格，全部程序化绘制，零外部资源。 */
+function drawContainerIcon(ctx, c) {
+  var x = c.x, y = c.y, t = c.type;
+  ctx.save();
+  if (c.searched) ctx.globalAlpha = 0.55;
+  /* 图标整体放大 1.2 倍，让 7 类家具在昏暗光线下也能分辨 */
+  ctx.translate(x, y); ctx.scale(1.2, 1.2); ctx.translate(-x, -y);
+  var L = x - 12, T = y - 12, W = 24, H = 24;
+  function box(bx, by, bw, bh, fill, edge, lw) {
+    ctx.fillStyle = fill; ctx.fillRect(bx, by, bw, bh);
+    if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = lw || 1; ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1); }
+  }
+  function line(x1, y1, x2, y2, col, lw) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw || 1;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  if (t === 'fridge') {
+    /* 冰柜：竖长双门、冷蓝白、雪花符号、竖把手 */
+    box(L + 5, T + 1, 14, 22, '#7fa8b8', '#c6e2e8', 1);
+    box(L + 6, T + 2, 12, 8, '#a8ccd6', '#d8eef2', 1);
+    box(L + 6, T + 11, 12, 10, '#8fb4c2', '#d8eef2', 1);
+    line(L + 5, T + 10.5, L + 19, T + 10.5, '#3c5b66', 1.2);
+    ctx.fillStyle = '#eaf6f8'; ctx.fillRect(L + 16, T + 4, 1.4, 4); ctx.fillRect(L + 16, T + 14, 1.4, 4);
+    if (!c.searched) {
+      ctx.strokeStyle = '#e8fbff'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L + 9, T + 5.5); ctx.lineTo(L + 13, T + 7.5);
+      ctx.moveTo(L + 13, T + 5.5); ctx.lineTo(L + 9, T + 7.5);
+      ctx.moveTo(L + 9, T + 4.5); ctx.lineTo(L + 9, T + 8.5);
+      ctx.moveTo(L + 13, T + 4.5); ctx.lineTo(L + 13, T + 8.5);
+      ctx.stroke();
+    }
+  } else if (t === 'wardrobe') {
+    /* 衣柜：深棕双开门、中缝、双圆把手、顶部衣架符号 */
+    box(L + 2, T + 2, 20, 20, '#6b4e32', '#3a2a1b', 1.2);
+    box(L + 3, T + 3, 8.5, 18, '#7d5c3b', '#4a3523', 1);
+    box(L + 12.5, T + 3, 8.5, 18, '#715134', '#4a3523', 1);
+    line(L + 12, T + 3, L + 12, T + 21, '#2e2116', 1.2);
+    ctx.fillStyle = '#e8c46a';
+    ctx.beginPath(); ctx.arc(L + 9.5, T + 12, 1.4, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(L + 14.5, T + 12, 1.4, 0, 6.29); ctx.fill();
+    if (!c.searched) {
+      ctx.strokeStyle = '#d9c9a8'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L + 9, T + 5); ctx.lineTo(L + 15, T + 5);
+      ctx.moveTo(L + 12, T + 5); ctx.lineTo(L + 12, T + 7.5);
+      ctx.moveTo(L + 12, T + 7.5); ctx.lineTo(L + 8.5, T + 10);
+      ctx.moveTo(L + 12, T + 7.5); ctx.lineTo(L + 15.5, T + 10);
+      ctx.moveTo(L + 8.5, T + 10); ctx.lineTo(L + 15.5, T + 10);
+      ctx.stroke();
+    }
+  } else if (t === 'nightstand') {
+    /* 床头柜：矮木柜、单抽屉+圆把手、台面小灯 */
+    box(L + 2, T + 6, 20, 16, '#7a5a3a', '#42301f', 1.2);
+    box(L + 4, T + 9, 16, 10, '#8a6844', '#513925', 1);
+    line(L + 3, T + 19.5, L + 21, T + 19.5, '#3c2b1b', 1.2);
+    ctx.fillStyle = '#e8c46a';
+    ctx.beginPath(); ctx.arc(L + 12, T + 14, 1.6, 0, 6.29); ctx.fill();
+    if (!c.searched) {
+      ctx.fillStyle = '#d6d1bd'; ctx.fillRect(L + 15, T + 1, 3, 5);
+      ctx.fillStyle = '#ffe2a0';
+      ctx.beginPath(); ctx.moveTo(L + 14, T + 6); ctx.lineTo(L + 19, T + 6); ctx.lineTo(L + 17.5, T + 9); ctx.lineTo(L + 15.5, T + 9); ctx.fill();
+    }
+  } else if (t === 'toolbox') {
+    /* 工具箱：橙红箱体、顶部提手、锁扣、扳手交叉符号 */
+    box(L + 2, T + 7, 20, 15, '#a34f32', '#5c2c1c', 1.2);
+    box(L + 3, T + 8, 18, 5, '#bd6440', '#733a24', 1);
+    ctx.strokeStyle = '#e0a070'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(L + 12, T + 6, 3.5, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#e8c46a'; ctx.fillRect(L + 10.5, T + 10.5, 3, 3);
+    if (!c.searched) {
+      ctx.strokeStyle = '#e8d2b4'; ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(L + 6, T + 17); ctx.lineTo(L + 10, T + 13);
+      ctx.moveTo(L + 10, T + 13); ctx.lineTo(L + 12.5, T + 15.5);
+      ctx.moveTo(L + 18, T + 17); ctx.lineTo(L + 14, T + 13);
+      ctx.moveTo(L + 14, T + 13); ctx.lineTo(L + 11.5, T + 15.5);
+      ctx.stroke();
+    }
+  } else if (t === 'medbox') {
+    /* 医疗箱：白箱体、红色十字、提手 */
+    box(L + 2, T + 5, 20, 17, '#d6d8cf', '#8a9188', 1.2);
+    box(L + 9, T + 2, 6, 4, '#b9c0b6', '#8a9188', 1);
+    ctx.strokeStyle = '#8a9188'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(L + 12, T + 3, 2.5, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#c33b3b';
+    ctx.fillRect(L + 10.5, T + 8, 3, 10);
+    ctx.fillRect(L + 7, T + 11.5, 10, 3);
+  } else if (t === 'crate') {
+    /* 货箱：木箱、X 加固条、金属包角 */
+    box(L + 2, T + 3, 20, 19, '#8a7042', '#4a3a1f', 1.2);
+    line(L + 3, T + 4, L + 21, T + 21, '#5c4726', 2);
+    line(L + 21, T + 4, L + 3, T + 21, '#5c4726', 2);
+    ctx.fillStyle = '#b8a878';
+    ctx.fillRect(L + 2, T + 3, 3, 3); ctx.fillRect(L + 19, T + 3, 3, 3);
+    ctx.fillRect(L + 2, T + 19, 3, 3); ctx.fillRect(L + 19, T + 19, 3, 3);
+    if (!c.searched) {
+      ctx.fillStyle = '#e8c46a'; ctx.fillRect(L + 10, T + 11, 4, 4);
+    }
+  } else {
+    /* 储物柜：灰蓝金属柜、百叶通风口、竖把手 */
+    box(L + 4, T + 1, 16, 22, '#597078', '#33434a', 1.2);
+    box(L + 5, T + 2, 14, 20, '#6a838b', '#42565e', 1);
+    line(L + 12, T + 2, L + 12, T + 22, '#33434a', 1);
+    for (var vi = 0; vi < 3; vi++) {
+      line(L + 6.5, T + 5 + vi * 2.5, L + 10.5, T + 5 + vi * 2.5, '#3f545c', 1);
+    }
+    ctx.fillStyle = '#d9e2dc'; ctx.fillRect(L + 14, T + 10, 1.5, 5);
+    if (!c.searched) {
+      ctx.fillStyle = '#e8c46a'; ctx.fillRect(L + 6, T + 16, 4, 2);
+    }
+  }
+  if (c.searched) {
+    /* 已搜刮统一标记：门开一条缝 + 暗色斜杠 */
+    line(L + 3, T + 21, L + 21, T + 3, '#7a5a4a', 1.6);
+  }
+  ctx.restore();
+
+  /* 名称胶囊标签：常驻显示家具名，一眼看出是什么、能不能搜 */
+  var label = containerName(t);
+  var short = { cabinet: '柜', fridge: '冰', toolbox: '工', medbox: '药', crate: '货', wardrobe: '衣', nightstand: '床' }[t] || '物';
+  ctx.save();
+  ctx.font = 'bold 10px "Microsoft YaHei",sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  var tw = Math.max(24, (ctx.measureText(label).width || 20) + 12);
+  var ly = y - 21;
+  ctx.fillStyle = c.searched ? 'rgba(24,24,20,0.72)' : 'rgba(18,26,20,0.88)';
+  ctx.fillRect(x - tw / 2, ly - 7, tw, 14);
+  ctx.strokeStyle = c.searched ? '#4a453c' : '#8a9a72'; ctx.lineWidth = 1;
+  ctx.strokeRect(x - tw / 2 + 0.5, ly - 6.5, tw - 1, 13);
+  ctx.fillStyle = c.searched ? '#8a8578' : '#e8d9a8';
+  ctx.fillText(label, x, ly + 0.5);
+  /* 右下角类别徽章：单字标识，缩略图下也能认出 */
+  ctx.fillStyle = c.searched ? 'rgba(60,55,45,0.9)' : '#c8a24a';
+  ctx.beginPath(); ctx.arc(x + 12, y + 12, 6, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#1a1a14';
+  ctx.font = 'bold 9px "Microsoft YaHei",sans-serif';
+  ctx.fillText(short, x + 12, y + 12.5);
+  ctx.restore();
 }
 
 UI.hub = function (b) {
@@ -5667,6 +5811,7 @@ var API = {
   PROP_POOL: PROP_POOL, PROP_SIZE: PROP_SIZE, PROP_BULKY: PROP_BULKY,
   decorateMap: decorateMap, propSlowAt: propSlowAt,
   nearestContainer: nearestContainer, nearestExit: nearestExit,
+  rollLoot: rollLoot, drawContainerIcon: drawContainerIcon,
   lootContainer: lootContainer, endRaid: endRaid, handleAction: handleAction, reachMap: reachMap, getScreen: function () { return G.screen; },
   get raid() { return G.raid; },
   get pendingLoot() { return G.pendingLoot; },
