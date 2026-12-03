@@ -94,7 +94,7 @@ const infoSrc = html.substring(html.indexOf('var CONTAINER_INFO'), html.indexOf(
 for (const t of need) {
   ok(t + ' 有名称与产出提示', new RegExp('\\b' + t + '\\s*:\\s*\\{\\s*n:').test(infoSrc) && infoSrc.includes('hint:'));
 }
-ok('互动提示含产出预告', html.includes("'按 E 搜刮 ' + containerName(c.type) + ' · ' + containerHint(c.type)"));
+ok('互动提示含产出预告', html.includes("'按 E 搜刮 ' + containerName(c.type, c) + ' · ' + containerHint(c.type, c)"));
 
 /* ④ 图标绘制无异常（7 类 × 2 状态） */
 G.newGame(); G.startRaid('suburb');

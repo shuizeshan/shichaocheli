@@ -987,6 +987,29 @@ function rollLoot(type, cfg) {
   return out;
 }
 
+/* ---------- 丧尸掉落：按类型分档，剧情物品永不入池 ----------
+   normal 行尸/爬行者 12%，fast 跑步尸/僵尸犬 10%，elite 缓慢尸/暴君 30%。
+   精英只出低阶武器装备，AKM / 防弹背心仍需制作台或军事图稀有池。 */
+var ZLOOT_TIER = {
+  normal: { p: 0.12, pool: ['food', 'water', 'cloth', 'ammo9', 'bandage', 'scrap'], hint: '食物 / 弹药 / 布料' },
+  fast:   { p: 0.10, pool: ['ammo9', 'scrap', 'cloth', 'bandage', 'food'], hint: '弹药 / 废料 / 小件补给' },
+  elite:  { p: 0.30, pool: ['crowbar', 'axe', 'pistol', 'helmet', 'medkit', 'ammo12', 'chem'], hint: '低阶武器 / 头盔 / 医疗品' }
+};
+function zombieTier(type) {
+  if (type === 'runner' || type === 'dog') return 'fast';
+  if (type === 'slow' || type === 'brute') return 'elite';
+  return 'normal';
+}
+function rollZombieLoot(type) {
+  var tier = ZLOOT_TIER[zombieTier(type)];
+  if (!tier || Math.random() >= tier.p) return [];
+  var id = pick(tier.pool), it = ITEMS[id], qty = 1;
+  if (it && it.t === 'ammo') qty = rndInt(3, 9);
+  else if (it && it.t === 'mat') qty = rndInt(1, 2);
+  else if (it && (it.t === 'food' || it.t === 'med')) qty = Math.random() < 0.3 ? 2 : 1;
+  return [{ id: id, qty: qty }];
+}
+
 /* ---------- 关键物品定向注入 ----------
    门卡与六份档案必须可在正常流程中获得，否则军事基地 / 结局永不可达 */
 var NOTE_BY_MAP = {
@@ -1286,7 +1309,7 @@ function startRaid(mapId) {
 
   var raid = {
     mapId: mapId, cfg: cfg, map: m, p: p,
-    zombies: [], bullets: [], parts: [], floaters: [],
+    zombies: [], corpses: [], bullets: [], parts: [], floaters: [],
     phase: 'explore', time: 0, kills: 0, lootValue: 0, timeLimit: cfg.timeLimit,
     log: [], flowTimer: 0, spawnTimer: 0, wave: 0, homeCd: 0, timeout: false,
     extracting: null, exitCount: 0, msg: '', shake: 0, startedAt: 0,
@@ -1513,6 +1536,15 @@ function hurtZombie(z, dmg, ang, kb) {
     var xp = z.t.xp;
     G.base.xp += xp;
     burst(z.x, z.y, 10, '#5c1f1f', 130);
+    /* 尸体保留整局：有掉落的可搜刮，无掉落的仅作场景装饰 */
+    var corpseLoot = rollZombieLoot(z.type);
+    var tier = ZLOOT_TIER[zombieTier(z.type)];
+    raid.corpses.push({
+      x: z.x, y: z.y, type: 'corpse', ztype: z.type,
+      nm: (z.t.n || '丧尸') + '遗体', hint: tier ? tier.hint : '不明物资',
+      loot: corpseLoot, canLoot: corpseLoot.length > 0,
+      searched: false, prog: 0
+    });
     checkLevelUp();
   }
 }
@@ -1657,6 +1689,18 @@ function nearestContainer() {
   }
   return best;
 }
+/* 尸体搜刮：只认有掉落且未搜过的遗体，无掉落尸体纯装饰 */
+function nearestCorpse() {
+  var raid = G.raid, p = raid.p, best = null, bd = 99999;
+  if (!raid.corpses) return null;
+  for (var i = 0; i < raid.corpses.length; i++) {
+    var c = raid.corpses[i];
+    if (c.searched || !c.canLoot) continue;
+    var d = dist(p.x, p.y, c.x, c.y);
+    if (d < 58 && d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
 var EXTRACT_CALL = 3.5;   /* 呼叫撤离所需秒数 */
 function nearestExit() {
   var raid = G.raid, p = raid.p, best = null, bd = 99999;
@@ -1674,8 +1718,9 @@ function updateInteract(dt) {
   if (raid.phase === 'dead' || raid.phase === 'done') return;
 
   var c = nearestContainer();
+  var cp = c ? null : nearestCorpse();
   var e = nearestExit();
-  updateSafehouseInteract(dt, !c && !e);
+  updateSafehouseInteract(dt, !c && !cp && !e);
 
   if (c) {
     if (keys['e']) {
@@ -1683,8 +1728,19 @@ function updateInteract(dt) {
       raid.objective = '搜刮中… ' + Math.round(clamp(c.prog / 1.4, 0, 1) * 100) + '%';
       if (c.prog >= 1.4) { lootContainer(c); }
     } else {
-      raid.tip = '按 E 搜刮 ' + containerName(c.type) + ' · ' + containerHint(c.type);
+      raid.tip = '按 E 搜刮 ' + containerName(c.type, c) + ' · ' + containerHint(c.type, c);
       if (c.prog > 0) c.prog = Math.max(0, c.prog - dt * 1.5);
+    }
+    return;
+  }
+  if (cp) {
+    if (keys['e']) {
+      cp.prog += dt;
+      raid.objective = '搜刮遗体… ' + Math.round(clamp(cp.prog / 1.4, 0, 1) * 100) + '%';
+      if (cp.prog >= 1.4) { lootContainer(cp); }
+    } else {
+      raid.tip = '按 E 搜刮 ' + containerName(cp.type, cp) + ' · ' + containerHint(cp.type, cp);
+      if (cp.prog > 0) cp.prog = Math.max(0, cp.prog - dt * 1.5);
     }
     return;
   }
@@ -2201,10 +2257,12 @@ var CONTAINER_INFO = {
   medbox:     { n: '医疗箱', hint: '绷带 / 急救包 / 药剂' },
   crate:      { n: '货箱',   hint: '弹药 / 材料 / 燃料' },
   wardrobe:   { n: '衣柜',   hint: '布料 / 木材 / 杂物' },
-  nightstand: { n: '床头柜', hint: '食物 / 水 / 小件药品' }
+  nightstand: { n: '床头柜', hint: '食物 / 水 / 小件药品' },
+  corpse:     { n: '丧尸遗体', hint: '食物 / 弹药 / 低阶装备' }
 };
-function containerName(t) { return (CONTAINER_INFO[t] && CONTAINER_INFO[t].n) || '容器'; }
-function containerHint(t) { return (CONTAINER_INFO[t] && CONTAINER_INFO[t].hint) || '不明物资'; }
+/* 允许尸体对象自带名称/提示覆盖（不同丧尸类型产出不同） */
+function containerName(t, c) { return (c && c.nm) || (CONTAINER_INFO[t] && CONTAINER_INFO[t].n) || '容器'; }
+function containerHint(t, c) { return (c && c.hint) || (CONTAINER_INFO[t] && CONTAINER_INFO[t].hint) || '不明物资'; }
 
 function lootContainer(c) {
   if (typeof SFX !== 'undefined') SFX.loot();
@@ -2266,7 +2324,7 @@ function confirmLoot() {
       }
     }
   }
-  if (got.length === 0) addLog(containerName(c.type) + ' 塞不进背包了。');
+  if (got.length === 0) addLog(containerName(c.type, c) + ' 塞不进背包了。');
   else {
     addLog('搜到：' + got.join('，'));
     raid.objective = '搜索物资并寻找撤离点';
@@ -3106,6 +3164,44 @@ function drawMinimap() {
   }
 }
 
+/* 尸体：整局保留，血泊 + 暗化遗体；有掉落未搜时头顶问号微光 */
+function drawCorpses(ctx, raid) {
+  if (!raid.corpses) return;
+  for (var i = 0; i < raid.corpses.length; i++) {
+    var cp = raid.corpses[i];
+    if (cp.x < cam.x - W / 2 - 60 || cp.x > cam.x + W / 2 + 60) continue;
+    if (cp.y < cam.y - H / 2 - 60 || cp.y > cam.y + H / 2 + 60) continue;
+    ctx.save();
+    ctx.globalAlpha = cp.searched ? 0.22 : 0.42;
+    ctx.fillStyle = '#5c1f1f';
+    ctx.beginPath();
+    ctx.ellipse(cp.x, cp.y + 5, 15, 8, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = cp.searched ? 0.4 : 0.78;
+    ctx.fillStyle = '#4a5342';
+    ctx.beginPath();
+    ctx.ellipse(cp.x, cp.y, 11, 7, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5a6350';
+    ctx.beginPath();
+    ctx.arc(cp.x - 9, cp.y - 4, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (cp.canLoot && !cp.searched) {
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#ffd98a';
+      ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', cp.x, cp.y - 14);
+      ctx.strokeStyle = 'rgba(255,217,138,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cp.x, cp.y - 3, 18, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
 /* 丧尸外观：不同种类不同体态，血量/伤害差异一眼可辨 */
 function drawZombieBody(c2, z, swing) {
   var col = z.hurt > 0 ? '#ffe0d0' : z.t.c;
@@ -3563,6 +3659,9 @@ function render() {
       ctx.restore();
     }
   }
+
+  /* 尸体（画在丧尸下层） */
+  drawCorpses(ctx, raid);
 
   /* 丧尸 */
   for (var zi = 0; zi < raid.zombies.length; zi++) {
@@ -4240,10 +4339,10 @@ UI.menu = function (b) {
 /* ---------- 搜刮结算面板：搜完先看清单，确认后才进背包 ---------- */
 UI.lootResult = function () {
   var pl = G.pendingLoot;
-  var nm = (pl && pl.c) ? containerName(pl.c.type) : '容器';
+  var nm = (pl && pl.c) ? containerName(pl.c.type, pl.c) : '容器';
   var html = '<div class="panel center" style="max-width:560px">' +
     '<h1 class="title" style="font-size:22px">搜 刮 结 算</h1>' +
-    '<div class="sub">' + nm + ' · 本次所得' + (pl && pl.c ? ' · ' + containerHint(pl.c.type) : '') + '</div>';
+    '<div class="sub">' + nm + ' · 本次所得' + (pl && pl.c ? ' · ' + containerHint(pl.c.type, pl.c) : '') + '</div>';
   if (!pl || !pl.rows.length) {
     html += '<div class="muted" style="margin-top:18px">背包负重/格位已满，什么都没能带走。</div>';
   } else {
@@ -5810,8 +5909,9 @@ var API = {
   genMap: genMap, buildFlow: buildFlow, isWallAt: isWallAt, dist: dist,
   PROP_POOL: PROP_POOL, PROP_SIZE: PROP_SIZE, PROP_BULKY: PROP_BULKY,
   decorateMap: decorateMap, propSlowAt: propSlowAt,
-  nearestContainer: nearestContainer, nearestExit: nearestExit,
-  rollLoot: rollLoot, drawContainerIcon: drawContainerIcon,
+  nearestContainer: nearestContainer, nearestExit: nearestExit, nearestCorpse: nearestCorpse,
+  rollLoot: rollLoot, rollZombieLoot: rollZombieLoot, zombieTier: zombieTier, ZLOOT_TIER: ZLOOT_TIER,
+  drawContainerIcon: drawContainerIcon, drawCorpses: drawCorpses,
   lootContainer: lootContainer, endRaid: endRaid, handleAction: handleAction, reachMap: reachMap, getScreen: function () { return G.screen; },
   get raid() { return G.raid; },
   get pendingLoot() { return G.pendingLoot; },
