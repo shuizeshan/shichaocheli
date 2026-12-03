@@ -21,6 +21,7 @@ canvas#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:
 #vHun{background:linear-gradient(90deg,#6b4a1e,#d9a04a)}
 #vThi{background:linear-gradient(90deg,#1e4a6b,#4aa0d9)}
 #vInf{background:linear-gradient(90deg,#3f6b1e,#8bd94a)}
+#vGear{background:linear-gradient(90deg,#4a5a6a,#9fb4c4)}
 .stat span{width:34px;text-align:right;font-size:11px;color:#8d9a84}
 #hudTop{position:absolute;right:18px;top:206px;text-align:right;font-size:12px;color:#b9c6ac;line-height:1.7}
 #hudObjective{color:#dfe8cd;border-right:2px solid #7a9a4a;padding-right:8px;max-width:min(520px,42vw);line-height:1.6}
@@ -152,6 +153,7 @@ th{color:#8b9a7f;font-weight:400;font-size:11px}
     <div class="stat"><b>饥饿</b><div class="track"><i id="vHun"></i></div><span id="tHun">100</span></div>
     <div class="stat"><b>口渴</b><div class="track"><i id="vThi"></i></div><span id="tThi">100</span></div>
     <div class="stat"><b>感染</b><div class="track"><i id="vInf"></i></div><span id="tInf">0</span></div>
+    <div class="stat"><b>装备</b><div class="track"><i id="vGear"></i></div><span id="tGear">100</span></div>
   </div>
   <div id="hudTop">
     <div id="hudObjective">目标</div>
@@ -224,6 +226,13 @@ var ITEMS = {
   rifle:  { n: 'AKM 步枪',  w: 3.2, t: 'weapon', c: '#b98a5a', wk: 'rifle',   d: '火力压制，弹药稀缺' },
   vest:   { n: '防弹背心', w: 3.0, t: 'armor', c: '#5f7d5f', armor: 35, d: '减伤 35%，受击损耗' },
   helmet: { n: '防暴头盔', w: 1.5, t: 'armor', c: '#6a7a8a', armor: 15, d: '减伤 15%' },
+  /* PZ 式随身衣物：击杀必掉，可穿戴，各部位小幅减伤 */
+  cap:    { n: '棒球帽',   w: 0.15, t: 'gear', c: '#8a6a4a', armor: 3, slot: 'armor',   d: '头部减伤 3%' },
+  hoodie: { n: '连帽衫',   w: 0.7,  t: 'gear', c: '#7a8a72', armor: 6, slot: 'clothes', d: '上身减伤 6%' },
+  jacket: { n: '工装夹克', w: 0.9,  t: 'gear', c: '#8a6a3a', armor: 8, slot: 'clothes', d: '上身减伤 8%' },
+  pants:  { n: '工装裤',   w: 0.6,  t: 'gear', c: '#5a5a6a', armor: 4, slot: 'pants',   d: '下身减伤 4%' },
+  shoes:  { n: '运动鞋',   w: 0.5,  t: 'gear', c: '#8a8a7a', armor: 2, slot: 'shoes',   d: '足部减伤 2%' },
+  boots:  { n: '军靴',     w: 0.9,  t: 'gear', c: '#4a4a3a', armor: 4, slot: 'shoes',   d: '足部减伤 4%' },
   note1:  { n: '幸存者日志·一', w: 0.1, t: 'note', c: '#c9b27a', d: '一份被血浸透的记录' },
   note2:  { n: '幸存者日志·二', w: 0.1, t: 'note', c: '#c9b27a', d: '字迹潦草' },
   note3:  { n: '幸存者日志·三', w: 0.1, t: 'note', c: '#c9b27a', d: '夹在病历中' },
@@ -244,7 +253,7 @@ var NOTES = {
 
 /* ---------- 物品估值（结算与战报用） ---------- */
 var ITEM_VALUE = {
-  ammo: 6, mat: 14, med: 34, food: 12, weapon: 260, armor: 190, note: 0, key: 0
+  ammo: 6, mat: 14, med: 34, food: 12, weapon: 260, armor: 190, gear: 45, note: 0, key: 0
 };
 function itemValue(id) {
   var it = ITEMS[id];
@@ -378,7 +387,7 @@ function newBase() {
     day: 1, version: 1,
     bench: 1, defense: 0, purifier: false, medbay: false,
     stash: { crowbar: 1, pistol: 1, ammo9: 24, bandage: 4, food: 2, water: 2, scrap: 10, wood: 8, cloth: 6 },
-    loadout: { gun: 'pistol', melee: 'crowbar', armor: null },
+    loadout: { gun: 'pistol', melee: 'crowbar', armor: null, clothes: null, pants: null, shoes: null },
     skills: { vitality: 0, aim: 0, survival: 0, medic: 0, melee: 0 },
     sp: 0, xp: 0, totalKills: 0, raids: 0, extracts: 0, deaths: 0,
     notes: [], keycard: false, militaryUnlocked: false, ending: false,
@@ -987,13 +996,14 @@ function rollLoot(type, cfg) {
   return out;
 }
 
-/* ---------- 丧尸掉落：按类型分档，剧情物品永不入池 ----------
-   normal 行尸/爬行者 12%，fast 跑步尸/僵尸犬 10%，elite 缓慢尸/暴君 30%。
-   精英只出低阶武器装备，AKM / 防弹背心仍需制作台或军事图稀有池。 */
+/* ---------- 丧尸掉落：PZ 式每只必掉一件随身装备 ----------
+   normal 行尸/爬行者掉衣物鞋帽；fast 跑步尸/僵尸犬掉轻便衣物；
+   elite 缓慢尸/暴君掉低阶武器与头盔。剧情物品永不入池，
+   AKM / 防弹背心仍需制作台或军事图稀有池。 */
 var ZLOOT_TIER = {
-  normal: { p: 0.12, pool: ['food', 'water', 'cloth', 'ammo9', 'bandage', 'scrap'], hint: '食物 / 弹药 / 布料' },
-  fast:   { p: 0.10, pool: ['ammo9', 'scrap', 'cloth', 'bandage', 'food'], hint: '弹药 / 废料 / 小件补给' },
-  elite:  { p: 0.30, pool: ['crowbar', 'axe', 'pistol', 'helmet', 'medkit', 'ammo12', 'chem'], hint: '低阶武器 / 头盔 / 医疗品' }
+  normal: { p: 1, pool: ['hoodie', 'pants', 'shoes', 'cap', 'hoodie', 'pants', 'jacket', 'boots'], hint: '衣物 / 鞋帽' },
+  fast:   { p: 1, pool: ['cap', 'shoes', 'pants', 'hoodie', 'cap', 'shoes'], hint: '轻便衣物 / 鞋帽' },
+  elite:  { p: 1, pool: ['crowbar', 'axe', 'pistol', 'helmet', 'crowbar', 'axe', 'helmet'], hint: '武器 / 头盔 / 护具' }
 };
 function zombieTier(type) {
   if (type === 'runner' || type === 'dog') return 'fast';
@@ -1003,11 +1013,7 @@ function zombieTier(type) {
 function rollZombieLoot(type) {
   var tier = ZLOOT_TIER[zombieTier(type)];
   if (!tier || Math.random() >= tier.p) return [];
-  var id = pick(tier.pool), it = ITEMS[id], qty = 1;
-  if (it && it.t === 'ammo') qty = rndInt(3, 9);
-  else if (it && it.t === 'mat') qty = rndInt(1, 2);
-  else if (it && (it.t === 'food' || it.t === 'med')) qty = Math.random() < 0.3 ? 2 : 1;
-  return [{ id: id, qty: qty }];
+  return [{ id: pick(tier.pool), qty: 1 }];
 }
 
 /* ---------- 关键物品定向注入 ----------
@@ -1255,9 +1261,13 @@ function startRaid(mapId) {
   injectKeyItems(m, cfg);
 
   var gun = b.loadout.gun, melee = b.loadout.melee, armor = b.loadout.armor;
+  var clothes = b.loadout.clothes, pants = b.loadout.pants, shoes = b.loadout.shoes;
   if (gun && !(b.stash[gun] > 0)) gun = null;
   if (melee && !(b.stash[melee] > 0)) melee = null;
-  if (armor && !(b.stash[armor] > 0)) armor = null;
+  /* 衣物槽：仓库里没有就自动卸下，避免带着空气出击 */
+  var gearSel = { armor: armor, clothes: clothes, pants: pants, shoes: shoes };
+  for (var gk in gearSel) if (gearSel[gk] && !(b.stash[gearSel[gk]] > 0)) gearSel[gk] = null;
+  armor = gearSel.armor; clothes = gearSel.clothes; pants = gearSel.pants; shoes = gearSel.shoes;
   if (!gun && !melee) melee = 'crowbar';
 
   var bagCap = 12;
@@ -1289,6 +1299,8 @@ function startRaid(mapId) {
     hunger: 100, thirst: 100, infection: 0,
     bag: bag, gun: gun, melee: melee, armor: armor,
     armorDur: armor ? 100 : 0,
+    clothes: clothes, pants: pants, shoes: shoes,
+    gearDur: { clothes: 100, pants: 100, shoes: 100 },
     attackCd: 0, reloading: 0, reloadTotal: 0, mag: 0, cur: gun || melee,
     sprint: false, walkPhase: 0, hurtCd: 0, flash: 0, noise: 0
   };
@@ -1569,6 +1581,17 @@ function hurtPlayer(dmg, srcAng, srcZ) {
     red = ar * (p.armorDur / 100);
     p.armorDur = Math.max(0, p.armorDur - dmg * 0.55);
   }
+  /* PZ 式衣物：三部位减伤叠加、随受击损耗，总减伤封顶 70% */
+  var gslots = ['clothes', 'pants', 'shoes'];
+  for (var gi = 0; gi < gslots.length; gi++) {
+    var gs = gslots[gi], gid = p[gs];
+    if (!gid || !ITEMS[gid] || !p.gearDur) continue;
+    var gd = p.gearDur[gs] || 0;
+    if (gd <= 0) continue;
+    red += (ITEMS[gid].armor || 0) * (gd / 100);
+    p.gearDur[gs] = Math.max(0, gd - dmg * 0.3);
+  }
+  red = Math.min(70, red);
   var real = dmg * (1 - red / 100);
   if (raid.phase === 'extracting') real *= 0.35;
   p.hp -= real;
@@ -1718,7 +1741,12 @@ function updateInteract(dt) {
   if (raid.phase === 'dead' || raid.phase === 'done') return;
 
   var c = nearestContainer();
-  var cp = c ? null : nearestCorpse();
+  var cp = nearestCorpse();
+  /* 按距离择优：谁离玩家近提示谁，避免建筑旁的容器永久盖住尸体 */
+  if (c && cp) {
+    var dc = dist(p.x, p.y, c.x, c.y), dp = dist(p.x, p.y, cp.x, cp.y);
+    if (dp < dc) c = null; else cp = null;
+  }
   var e = nearestExit();
   updateSafehouseInteract(dt, !c && !cp && !e);
 
@@ -2402,6 +2430,16 @@ function endRaid(success) {
       b.stash[p.armor] = Math.max(0, (b.stash[p.armor] || 0) - 1);
       b.damaged[p.armor] = (b.damaged[p.armor] || 0) + 1;
       raid.damaged = true;
+    }
+    /* 衣物死亡损坏概率 20%，低于硬护甲，避免高频掉落反而变成惩罚 */
+    var gslots2 = ['clothes', 'pants', 'shoes'];
+    for (var gdi = 0; gdi < gslots2.length; gdi++) {
+      var gdid = p[gslots2[gdi]];
+      if (gdid && Math.random() < 0.20) {
+        b.stash[gdid] = Math.max(0, (b.stash[gdid] || 0) - 1);
+        b.damaged[gdid] = (b.damaged[gdid] || 0) + 1;
+        raid.damaged = true;
+      }
     }
     var xpGain2 = Math.floor(raid.kills * 3 + raid.searched * 1);
     var spBefore2 = b.sp;
@@ -3187,16 +3225,16 @@ function drawCorpses(ctx, raid) {
     ctx.arc(cp.x - 9, cp.y - 4, 4.5, 0, Math.PI * 2);
     ctx.fill();
     if (cp.canLoot && !cp.searched) {
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = 'rgba(60,42,16,0.85)';
+      ctx.beginPath(); ctx.arc(cp.x, cp.y - 15, 11, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffd98a';
-      ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+      ctx.font = 'bold 18px "Microsoft YaHei",sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('?', cp.x, cp.y - 14);
-      ctx.strokeStyle = 'rgba(255,217,138,0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(cp.x, cp.y - 3, 18, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.fillText('?', cp.x, cp.y - 9);
+      ctx.strokeStyle = 'rgba(255,217,138,0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(cp.x, cp.y - 3, 19, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.restore();
   }
@@ -3916,6 +3954,9 @@ function sanitizeBase(b, slot) {
     var ok = objK[k];
     if (!b[ok] || typeof b[ok] !== 'object' || Array.isArray(b[ok])) b[ok] = d[ok];
   }
+  /* 老存档兼容：v1.7.2 之前没有衣物槽，逐字段补默认值 */
+  if (!b.loadout || typeof b.loadout !== 'object' || Array.isArray(b.loadout)) b.loadout = d.loadout;
+  for (sk in d.loadout) if (b.loadout[sk] === undefined) b.loadout[sk] = d.loadout[sk];
   if (!Array.isArray(b.notes)) b.notes = [];
   if (typeof b.lastReport !== 'string') b.lastReport = '';
   if (b.settings !== null && (!b.settings || typeof b.settings !== 'object' || Array.isArray(b.settings))) b.settings = null;
@@ -4105,10 +4146,9 @@ function handleAction(act, val) {
     case 'equip': {
       var parts = val.split(':');
       var slot = parts[0], item = parts[1];
-      if (slot === 'gun' || slot === 'melee') {
+      if (slot === 'gun' || slot === 'melee' || slot === 'armor' ||
+          slot === 'clothes' || slot === 'pants' || slot === 'shoes') {
         b.loadout[slot] = (b.loadout[slot] === item) ? null : item;
-      } else if (slot === 'armor') {
-        b.loadout.armor = (b.loadout.armor === item) ? null : item;
       }
       save(); showScreen('loadout');
       break;
@@ -4744,7 +4784,7 @@ UI.map = function (b) {
 
 UI.loadout = function (b) {
   var html = '';
-  var guns = [], meles = [], armors = [];
+  var guns = [], meles = [], armors = [], cloths = [], pantsL = [], shoesL = [];
   Object.keys(b.stash).forEach(function (k) {
     if (!ITEMS[k] || b.stash[k] <= 0) return;
     if (ITEMS[k].t === 'weapon') {
@@ -4752,21 +4792,31 @@ UI.loadout = function (b) {
       if (wk === 'crowbar' || wk === 'axe') meles.push(k); else guns.push(k);
     }
     if (ITEMS[k].t === 'armor') armors.push(k);
+    if (ITEMS[k].t === 'gear') {
+      var gsl = ITEMS[k].slot;
+      if (gsl === 'armor') armors.push(k);
+      else if (gsl === 'clothes') cloths.push(k);
+      else if (gsl === 'pants') pantsL.push(k);
+      else if (gsl === 'shoes') shoesL.push(k);
+    }
   });
   function eqRow(slot, list, cur) {
     if (!list.length) return '<div class="muted">无可用装备</div>';
     return list.map(function (id) {
       var on = cur === id;
       return '<button class="btn' + (on ? ' primary' : '') + '" data-act="equip" data-val="' + slot + ':' + id + '">' +
-        ITEMS[id].n + (on ? ' · 已装备' : '') + '</button>';
+        ITEMS[id].n + (ITEMS[id].armor ? ' +' + ITEMS[id].armor + '%' : '') + (on ? ' · 已装备' : '') + '</button>';
     }).join(' ');
   }
   html = '<div class="panel"><h1 class="title">装 备</h1><div class="sub">LOADOUT</div>' +
     '<div class="grid" style="margin-top:16px">' +
     '<div class="card"><h3>枪械</h3><div class="row">' + eqRow('gun', guns, b.loadout.gun) + '</div></div>' +
     '<div class="card"><h3>近战</h3><div class="row">' + eqRow('melee', meles, b.loadout.melee) + '</div></div>' +
-    '<div class="card"><h3>护甲</h3><div class="row">' + eqRow('armor', armors, b.loadout.armor) + '</div></div>' +
-    '<div class="card"><h3>出发补给</h3><div class="muted">自动携带：绷带 x3、急救包 x1、食物 x1、净水 x1' + (b.purifier ? '、净水 x2（净水系统）' : '') + '，以及所配枪械弹药最多 60 发。<br>背包 12 格，负重过高会降低移动速度。</div></div>' +
+    '<div class="card"><h3>护甲 / 头部</h3><div class="row">' + eqRow('armor', armors, b.loadout.armor) + '</div></div>' +
+    '<div class="card"><h3>上衣</h3><div class="row">' + eqRow('clothes', cloths, b.loadout.clothes) + '</div></div>' +
+    '<div class="card"><h3>裤子</h3><div class="row">' + eqRow('pants', pantsL, b.loadout.pants) + '</div></div>' +
+    '<div class="card"><h3>鞋子</h3><div class="row">' + eqRow('shoes', shoesL, b.loadout.shoes) + '</div></div>' +
+    '<div class="card"><h3>出发补给</h3><div class="muted">自动携带：绷带 x3、急救包 x1、食物 x1、净水 x1' + (b.purifier ? '、净水 x2（净水系统）' : '') + '，以及所配枪械弹药最多 60 发。<br>护甲与衣物减伤叠加（上限 70%），受击会消耗耐久，耐久归零后不再减伤；局内 HUD「装备」条显示最低耐久。<br>背包 12 格，负重过高会降低移动速度。</div></div>' +
     '</div><hr class="sep"><div class="row"><button class="btn" data-act="hub">返回营地</button><button class="btn primary" data-act="map">选择区域</button></div></div>';
   return html;
 };
@@ -4978,6 +5028,11 @@ function updateHud(dt) {
   setBar('vHun', 'tHun', p.hunger, 100);
   setBar('vThi', 'tThi', p.thirst, 100);
   setBar('vInf', 'tInf', p.infection, 100);
+  /* 装备耐久：显示当前穿着的最低一件，受击后可见下降 */
+  var gd = [], gk;
+  if (p.armor && p.armorDur > 0) gd.push(p.armorDur);
+  if (p.gearDur) for (gk in p.gearDur) if (p[gk] && p.gearDur[gk] > 0) gd.push(p.gearDur[gk]);
+  setBar('vGear', 'tGear', gd.length ? Math.min.apply(null, gd) : 100, 100);
 
   hudTick -= (dt || 0.016);
   if (hudTick > 0) return;

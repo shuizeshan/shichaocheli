@@ -66,14 +66,14 @@ for (const [k, v] of Object.entries(tierExpect)) ok('分档 ' + k + ' → ' + v,
 
 /* ③ 掉率常量 */
 const T = G.ZLOOT_TIER;
-ok('掉率常量 12/10/30%', T.normal.p === 0.12 && T.fast.p === 0.10 && T.elite.p === 0.30);
+ok('PZ 每只必掉（p=1）', T.normal.p === 1 && T.fast.p === 1 && T.elite.p === 1);
 
 /* ④ 大样本掉率（4000 次/档，容差 ±3.5%） */
 for (const [rep, tier] of [['walker', 'normal'], ['runner', 'fast'], ['brute', 'elite']]) {
   let hit = 0; const N = 4000;
   for (let i = 0; i < N; i++) if (G.rollZombieLoot(rep).length > 0) hit++;
   const rate = hit / N;
-  ok(rep + ' 掉率≈' + (T[tier].p * 100) + '%', Math.abs(rate - T[tier].p) < 0.035, '实测 ' + (rate * 100).toFixed(1) + '%');
+  ok(rep + ' 掉落率 100%', rate === 1, '实测 ' + (rate * 100).toFixed(1) + '%');
 }
 
 /* ⑤ 池子纯净：剧情物品与高阶装备永不掉落 */
@@ -84,22 +84,20 @@ for (const rep of ['walker', 'runner', 'brute']) {
 }
 ok('无剧情物品/高阶装备掉落', bad.length === 0, bad.slice(0, 3).join(','));
 
-/* ⑥ 数量规则与单次掉落件数 */
-let qtyBad = 0, multi = 0, sampled = 0;
+/* ⑥ 每只恰好 1 件装备 */
+let badType = 0, badQty = 0, multi = 0;
 for (let i = 0; i < 3000; i++) {
   const loot = G.rollZombieLoot(i % 3 === 0 ? 'brute' : (i % 3 === 1 ? 'runner' : 'walker'));
-  if (!loot.length) continue;
-  sampled++;
-  if (loot.length > 1) multi++;
+  if (loot.length !== 1) multi++;
   for (const l of loot) {
     const it = G.ITEMS[l.id];
-    if (it.t === 'ammo' && (l.qty < 3 || l.qty > 9)) qtyBad++;
-    if (it.t === 'mat' && (l.qty < 1 || l.qty > 2)) qtyBad++;
-    if ((it.t === 'food' || it.t === 'med') && (l.qty < 1 || l.qty > 2)) qtyBad++;
+    if (!it || ['gear', 'weapon', 'armor'].indexOf(it.t) < 0) badType++;
+    if (l.qty !== 1) badQty++;
   }
 }
-ok('每次最多 1 件', multi === 0, 'multi=' + multi);
-ok('掉落数量符合规则', qtyBad === 0, 'bad=' + qtyBad + '/' + sampled);
+ok('每次恰好 1 件', multi === 0, 'bad=' + multi);
+ok('掉落全为装备类', badType === 0, 'bad=' + badType);
+ok('数量为 1', badQty === 0, 'bad=' + badQty);
 
 /* ⑦ 击杀生成尸体 */
 G.newGame(); G.startRaid('suburb');
@@ -121,15 +119,15 @@ for (let i = 0; i < 300; i++) {
   G.hurtZombie(zz, 999, 0, 0);
 }
 noLoot = G.raid.corpses.filter(c => !c.canLoot).length;
-ok('存在无掉落装饰尸体', noLoot > 0, 'count=' + noLoot);
+ok('每具尸体都可搜（100% 掉落）', noLoot === 0, 'noLoot=' + noLoot);
 ok('尸体整局不自动清除', !/corpses\.splice|corpses\s*=\s*\[\]/.test(html));
 
 /* ⑨ 搜刮候选：只认可搜未搜尸体 */
 G.newGame(); G.startRaid('suburb');
 const p = G.raid.p;
 G.raid.corpses.length = 0;
-const target = { x: p.x + 10, y: p.y, type: 'corpse', ztype: 'brute', nm: '暴君遗体', hint: '低阶武器 / 头盔 / 医疗品',
-  loot: [{ id: 'food', qty: 2 }], canLoot: true, searched: false, prog: 0 };
+const target = { x: p.x + 10, y: p.y, type: 'corpse', ztype: 'brute', nm: '暴君遗体', hint: '武器 / 头盔 / 护具',
+  loot: [{ id: 'crowbar', qty: 1 }], canLoot: true, searched: false, prog: 0 };
 G.raid.corpses.push(target);
 ok('找到附近可搜尸体', G.nearestCorpse() === target);
 target.searched = true;
@@ -139,12 +137,12 @@ ok('无掉落尸体不可搜', G.nearestCorpse() === null);
 target.canLoot = true;
 
 /* ⑩ 搜尸 → 清单 → 确认入库 */
-const before = G.bagCount(p.bag, 'food');
+const before = G.bagCount(p.bag, 'crowbar');
 G.lootContainer(target);
 ok('搜尸生成待确认清单', G.G.pendingLoot && G.G.pendingLoot.rows.length > 0);
-ok('清单物品正确', G.G.pendingLoot && G.G.pendingLoot.rows[0].id === 'food');
+ok('清单物品正确', G.G.pendingLoot && G.G.pendingLoot.rows[0].id === 'crowbar');
 G.confirmLoot();
-ok('确认后进背包', G.bagCount(p.bag, 'food') > before);
+ok('确认后进背包', G.bagCount(p.bag, 'crowbar') > before);
 ok('尸体标记已搜刮', target.searched === true);
 
 /* ⑪ UI 文案与绘制 */
