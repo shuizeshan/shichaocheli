@@ -179,5 +179,23 @@ ok('噪音挂钩写在地图倍率之后', /radius \*= \(WEATHER\[raid\.weather\
 ok('光照半径按 sightK 缩放', /var sk = sightK\(raid\), lr = 310 \* sk, fr = 350 \* sk/.test(html));
 ok('丧尸视线按 sightK 缩放', /d < z\.t\.vision \* sightK\(raid\)/.test(html));
 
+/* ---- 阶段 10：晴天薄云背景层（不遮挡玩家与丧尸） ---- */
+ok('云层函数与数量已导出', typeof G.drawClouds === 'function' && G.WEATHER_CLOUDS >= 3 && G.WEATHER_CLOUDS <= 5);
+ok('云层挂点在实体绘制之前', /drawClouds\(ctx, raid, ox, oy, W, H\);\s*\/\* 尸体[\s\S]{0,80}drawCorpses\(ctx, raid\);/.test(html));
+ok('云层画在光照遮罩之前', html.indexOf('drawClouds(ctx, raid, ox, oy, W, H);') < html.indexOf('ctx.drawImage(lightCv, 0, 0)'));
+ok('云层仅在晴天室外绘制', /raid\.weather !== 'clear' \|\| playerIndoor\(raid\)/.test(html));
+const cloudBody = html.slice(html.indexOf('function drawClouds('), html.indexOf('function render()'));
+ok('云层逐帧无对象分配', !/\bnew\s+[A-Z]|\bpush\s*\(|\[\s*\]/.test(cloudBody));
+G.newGame(); G.startRaid('suburb');
+const cloudCtx = makeCtx();
+G.raid.weather = 'clear'; G.raid.time = 3;
+ok('晴天室外绘制云层', G.drawClouds(cloudCtx, G.raid, 0, 0, 1380, 860) === true);
+G.raid.weather = 'rain';
+ok('雨天不绘制云层', G.drawClouds(cloudCtx, G.raid, 0, 0, 1380, 860) === false);
+G.raid.weather = 'clear';
+const ib = G.raid.map.buildings.find(b2 => b2 && b2.w > 2 && b2.h > 2);
+if (ib) { ib.visited = true; G.raid.p.x = (ib.x + 1.5) * G.TILE; G.raid.p.y = (ib.y + 1.5) * G.TILE; }
+ok('室内不绘制云层', G.playerIndoor(G.raid) === true && G.drawClouds(cloudCtx, G.raid, 0, 0, 1380, 860) === false);
+
 console.log('weather_check PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);

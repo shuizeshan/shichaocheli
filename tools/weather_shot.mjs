@@ -161,5 +161,54 @@ ok('室内雾声衰减且无雷', audio.fogIndoor.id === 'fog' && audio.fogIndoo
 ok('离开后天气层可停止', audio.stopped.active === false && audio.stopped.id === null);
 ok('音频切换无脚本异常', exceptions.length === exBefore, exceptions.slice(exBefore).join(' | '));
 
+/* ---- 阶段 10：晴天薄云，像素对照 + 零遮挡 + 三分辨率截图 ---- */
+await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 860, deviceScaleFactor: 1, mobile: false });
+await send("Page.navigate", { url: GAME_URL });
+await sleep(1800);
+await evalJS("(function(){GAME.newGame();GAME.startRaid('suburb');GAME.raid.weather='clear';GAME.raid.time=3;return 1})()");
+await sleep(200);
+const CL = JSON.parse(await evalJS(`(function(){
+  var r=GAME.raid, cv=document.getElementById('cv'), g=cv.getContext('2d');
+  var W=window.innerWidth, H=window.innerHeight, dpr=cv.width/W;
+  function snap(){GAME.render();return g.getImageData(0,0,cv.width,cv.height)}
+  function diff(a,b,x0,y0,x1,y1){
+    var da=a.data,db=b.data,s=0,n=0;
+    for(var y=Math.floor(y0*dpr);y<Math.floor(y1*dpr);y+=2)
+      for(var x=Math.floor(x0*dpr);x<Math.floor(x1*dpr);x+=2){
+        var i=(y*a.width+x)*4;
+        s+=Math.abs(da[i]-db[i])+Math.abs(da[i+1]-db[i+1])+Math.abs(da[i+2]-db[i+2]);n+=3;
+      }
+    return Math.round(s/n*100)/100;
+  }
+  var saved=Object.assign({},GAME.WEATHER.fog), f=GAME.WEATHER.fog;
+  f.rain=0;f.fog=0;f.lightning=false;f.sight=1;f.noise=1;
+  r.weather='fog';r.time=3;var noCloud=snap();
+  r.weather='clear';var withCloud=snap();
+  Object.assign(GAME.WEATHER.fog,saved);
+  var out={dpr:dpr};
+  out.cloudBand=diff(noCloud,withCloud,W*0.40,H*0.41,W*0.52,H*0.48);
+  out.playerCore=diff(noCloud,withCloud,W/2-12,H/2-12,W/2+12,H/2+12);
+  var t0=performance.now();
+  for(var k=0;k<60;k++) GAME.drawClouds(g,r,0,0,W,H);
+  out.ms=Math.round((performance.now()-t0)/60*1000)/1000;
+  out.sunny=GAME.drawClouds(g,r,0,0,W,H);
+  r.weather='rain';out.rainy=GAME.drawClouds(g,r,0,0,W,H);
+  r.weather='clear';GAME.render();
+  return JSON.stringify(out);
+})()`));
+console.log('cloud', JSON.stringify(CL));
+ok('云层改变天空区域像素', CL.cloudBand > 3, 'cloudBand=' + CL.cloudBand);
+ok('玩家中心像素不被云覆盖', CL.playerCore < 1.2, 'playerCore=' + CL.playerCore);
+ok('云层绘制 <1ms/帧', CL.ms < 1, CL.ms + 'ms');
+ok('晴天绘制云层且雨天不绘制', CL.sunny === true && CL.rainy === false);
+await shoot('weather_stage4_clouds_1380.png');
+for (const [w, h, tag] of [[820, 620, '820'], [390, 844, '390']]) {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
+  await sleep(250);
+  await evalJS("(function(){var r=GAME.raid;r.weather='clear';r.time=3;GAME.render();return 1})()");
+  await shoot('weather_stage4_clouds_' + tag + '.png');
+}
+await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 860, deviceScaleFactor: 1, mobile: false });
+
 console.log('TOTAL PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);

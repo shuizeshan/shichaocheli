@@ -3630,6 +3630,41 @@ function drawWeather(ctx2, raid, W, H) {
   }
 }
 
+/* ---------- 晴天薄云：背景层，画在实体之前，角色永远压在云上 ----------
+   只画晴天室外；4 朵大云按时间哈希缓慢横飘，固定屏幕坐标，不逐帧分配对象。
+*/
+var WEATHER_CLOUDS = 4;
+function drawClouds(ctx2, raid, ox, oy, W, H) {
+  if (!raid || raid.weather !== 'clear' || playerIndoor(raid)) return false;
+  var t = raid.time || 0;
+  var span = W + 420;
+  ctx2.save();
+  for (var i = 0; i < WEATHER_CLOUDS; i++) {
+    var speed = 7 + (i % 3) * 4;
+    var sx = ((i * 233.7 + t * speed) % span) - 120;
+    var sy = H * (0.14 + i * 0.10);
+    var cx = sx - ox, cy = sy - oy;
+    var s = 0.86 + ((i * 0.173) % 1) * 0.44;
+    var a = 0.16 + ((i * 0.113) % 1) * 0.08;
+    ctx2.fillStyle = 'rgba(158,176,162,' + a.toFixed(3) + ')';
+    ctx2.beginPath();
+    ctx2.ellipse(cx, cy, 96 * s, 27 * s, 0, 0, 6.2832);
+    ctx2.ellipse(cx - 48 * s, cy + 6 * s, 58 * s, 19 * s, 0, 0, 6.2832);
+    ctx2.ellipse(cx + 54 * s, cy + 5 * s, 66 * s, 20 * s, 0, 0, 6.2832);
+    ctx2.ellipse(cx - 14 * s, cy - 14 * s, 52 * s, 22 * s, 0, 0, 6.2832);
+    ctx2.ellipse(cx + 24 * s, cy - 9 * s, 44 * s, 18 * s, 0, 0, 6.2832);
+    ctx2.fill();
+    /* 内层稍亮云芯：薄云层次，不抢视觉焦点 */
+    ctx2.fillStyle = 'rgba(176,192,178,' + (a * 0.55).toFixed(3) + ')';
+    ctx2.beginPath();
+    ctx2.ellipse(cx - 8 * s, cy - 6 * s, 56 * s, 15 * s, 0, 0, 6.2832);
+    ctx2.ellipse(cx + 34 * s, cy - 2 * s, 38 * s, 12 * s, 0, 0, 6.2832);
+    ctx2.fill();
+  }
+  ctx2.restore();
+  return true;
+}
+
 function render() {
   if (!ctx) return;
   var raid = G.raid;
@@ -3885,6 +3920,9 @@ function render() {
       ctx.restore();
     }
   }
+
+  /* 晴天薄云：背景层，画在实体之前，角色永远压在云上（零遮挡） */
+  drawClouds(ctx, raid, ox, oy, W, H);
 
   /* 尸体（画在丧尸下层） */
   drawCorpses(ctx, raid);
@@ -6154,7 +6192,7 @@ function initMenuFx() {
 }
 
 /* ---------- 对外测试接口 ---------- */
-var API_VERSION = '1.9.0';
+var API_VERSION = '1.9.1';
 var API = {
   G: G, MAPS: MAPS, WEATHER: WEATHER, ITEMS: ITEMS, WEAPONS: WEAPONS, ZT: ZT, NOTES: NOTES, RECIPES: RECIPES,
   BUILDS: BUILDS, SKILLS: SKILLS, TILE: TILE, MAPW: MAPW, MAPH: MAPH,
@@ -6198,8 +6236,8 @@ var API = {
   get base() { return G.base; },
   get screen() { return G.screen; },
   get cam() { return cam; },
-  version: '1.9.0',
-  API_VERSION: '1.9.0',
+  version: '1.9.1',
+  API_VERSION: '1.9.1',
   repairGear: repairGear, repairAll: repairAll, repairCost: repairCost,
   stashToHome: stashToHome, updateSafehouseInteract: updateSafehouseInteract,
   get slotInfo() { return slotInfo; }, setCurSlot: setCurSlot, getCurSlot: getCurSlot,
@@ -6244,6 +6282,9 @@ Object.assign(API, {
   playerIndoor: playerIndoor,
   sightK: sightK,
   drawWeather: drawWeather,
+  drawClouds: drawClouds,
+  WEATHER: WEATHER,
+  WEATHER_CLOUDS: WEATHER_CLOUDS,
   weatherFlashAt: weatherFlashAt,
   WEATHER_DROPS: WEATHER_DROPS,
   weatherVisualState: function () {
