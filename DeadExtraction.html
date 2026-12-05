@@ -1455,8 +1455,9 @@ function curWeapon() {
 
 function noiseEvent(x, y, radius) {
   var raid = G.raid; if (!raid) return;
-  /* 环境机制：每图噪音传播倍率（郊区安静潜行、军事一点动静全图响应） */
+  /* 环境机制：地图倍率 × 天气倍率（雨幕掩盖脚步；雷雨最安静、浓雾略降） */
   radius *= (raid.cfg && raid.cfg.noiseMul) || 1;
+  radius *= (WEATHER[raid.weather] || WEATHER.clear).noise;
   raid.p.noise = 0.4;
   for (var i = 0; i < raid.zombies.length; i++) {
     var z = raid.zombies[i];
@@ -2624,7 +2625,8 @@ function updateZombies(dt) {
     if (z.stagger > 0) z.stagger = Math.max(0, z.stagger - dt);
 
     var d = dist(z.x, z.y, p.x, p.y);
-    var canSee = d < z.t.vision && losClear(m, z.x, z.y, p.x, p.y);
+    /* 天气削弱双方视线：雾天更难被发现，也更难先手发现别人 */
+    var canSee = d < z.t.vision * sightK(raid) && losClear(m, z.x, z.y, p.x, p.y);
     if (canSee && raid.phase !== 'dead') {
       z.alert = Math.max(z.alert, 9);
       z.lastSeen = { x: p.x, y: p.y };
@@ -3569,6 +3571,10 @@ function drawHeldWeapon(g, p, wid, w) {
    闪电按 8 秒周期 + 哈希偏移触发，只在雷雨且室外出现。
 */
 var WEATHER_DROPS = 160;
+/* 天气对可视距离的统一系数：灯光半径与丧尸视线共用，避免各写各的 */
+function sightK(raid) {
+  return raid ? (WEATHER[raid.weather] || WEATHER.clear).sight : 1;
+}
 function weatherFlashAt(time, storm) {
   if (!storm) return 0;
   var cycle = Math.floor(time / 8);
@@ -3982,20 +3988,22 @@ function render() {
     lightCtx.globalCompositeOperation = 'destination-out';
 
     var psx = p.x + ox, psy = p.y + oy;
-    var g1 = lightCtx.createRadialGradient(psx, psy, 8, psx, psy, 310);
+    /* 天气收窄光照半径：雾天明显更暗，晴天保持原值 */
+    var sk = sightK(raid), lr = 310 * sk, fr = 350 * sk;
+    var g1 = lightCtx.createRadialGradient(psx, psy, 8, psx, psy, lr);
     g1.addColorStop(0, 'rgba(0,0,0,1)');
     g1.addColorStop(0.55, 'rgba(0,0,0,0.72)');
     g1.addColorStop(1, 'rgba(0,0,0,0)');
     lightCtx.fillStyle = g1;
-    lightCtx.beginPath(); lightCtx.arc(psx, psy, 310, 0, Math.PI * 2); lightCtx.fill();
+    lightCtx.beginPath(); lightCtx.arc(psx, psy, lr, 0, Math.PI * 2); lightCtx.fill();
 
     var fx = psx + Math.cos(p.ang) * 90, fy = psy + Math.sin(p.ang) * 90;
-    var g2 = lightCtx.createRadialGradient(fx, fy, 10, fx, fy, 350);
+    var g2 = lightCtx.createRadialGradient(fx, fy, 10, fx, fy, fr);
     g2.addColorStop(0, 'rgba(0,0,0,0.95)');
     g2.addColorStop(0.4, 'rgba(0,0,0,0.6)');
     g2.addColorStop(1, 'rgba(0,0,0,0)');
     lightCtx.fillStyle = g2;
-    lightCtx.beginPath(); lightCtx.arc(fx, fy, 350, 0, Math.PI * 2); lightCtx.fill();
+    lightCtx.beginPath(); lightCtx.arc(fx, fy, fr, 0, Math.PI * 2); lightCtx.fill();
 
     for (var ei2 = 0; ei2 < m.exits.length; ei2++) {
       var e2 = m.exits[ei2];
@@ -6146,7 +6154,7 @@ function initMenuFx() {
 }
 
 /* ---------- 对外测试接口 ---------- */
-var API_VERSION = '1.3.1';
+var API_VERSION = '1.9.0';
 var API = {
   G: G, MAPS: MAPS, WEATHER: WEATHER, ITEMS: ITEMS, WEAPONS: WEAPONS, ZT: ZT, NOTES: NOTES, RECIPES: RECIPES,
   BUILDS: BUILDS, SKILLS: SKILLS, TILE: TILE, MAPW: MAPW, MAPH: MAPH,
@@ -6190,8 +6198,8 @@ var API = {
   get base() { return G.base; },
   get screen() { return G.screen; },
   get cam() { return cam; },
-  version: '1.3.1',
-  API_VERSION: '1.3.1',
+  version: '1.9.0',
+  API_VERSION: '1.9.0',
   repairGear: repairGear, repairAll: repairAll, repairCost: repairCost,
   stashToHome: stashToHome, updateSafehouseInteract: updateSafehouseInteract,
   get slotInfo() { return slotInfo; }, setCurSlot: setCurSlot, getCurSlot: getCurSlot,
@@ -6234,6 +6242,7 @@ Object.assign(API, {
   pickWeather: pickWeather,
   weatherTendency: weatherTendency,
   playerIndoor: playerIndoor,
+  sightK: sightK,
   drawWeather: drawWeather,
   weatherFlashAt: weatherFlashAt,
   WEATHER_DROPS: WEATHER_DROPS,

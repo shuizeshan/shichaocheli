@@ -155,5 +155,29 @@ ok('雨丝循环上限为配置常量', /for \(var i = 0; i < WEATHER_DROPS; i\+
 ok('室内屏蔽写在雨绘制条件里', /w\.rain > 0 && !indoor/.test(html));
 ok('闪电仅在雷雨触发', /weatherFlashAt\(t, !!w\.lightning\)/.test(html));
 
+/* ---- 阶段 9.4 玩法挂钩：噪音被雨幕削弱、视线系数共用 ---- */
+G.newGame();
+G.startRaid('city'); /* noiseMul 缺省 1，隔离天气倍率 */
+for (const id of ['clear', 'rain', 'storm', 'fog']) {
+  G.raid.weather = id;
+  ok(id + ' sightK 与配置一致', Math.abs(G.sightK(G.raid) - G.WEATHER[id].sight) < 1e-9);
+}
+G.raid.map.tiles.fill(0); /* 全开阔地，确保 losClear 一定通畅 */
+const px = G.raid.p.x, py = G.raid.p.y;
+function placed() { return [{ x: px + 450, y: py, alert: 0 }, { x: px + 550, y: py, alert: 0 }]; }
+G.raid.weather = 'clear';
+let zs = placed(); G.raid.zombies = zs;
+G.noiseEvent(px, py, 600);
+const clearAlerts = zs.filter(z => z.alert > 0).length;
+G.raid.weather = 'storm';
+zs = placed(); G.raid.zombies = zs;
+G.noiseEvent(px, py, 600);
+const stormAlerts = zs.filter(z => z.alert > 0).length;
+ok('晴天 600 半径惊动两只', clearAlerts === 2, String(clearAlerts));
+ok('雷雨噪音缩短到 72% 后两只都听不到', stormAlerts === 0, String(stormAlerts));
+ok('噪音挂钩写在地图倍率之后', /radius \*= \(WEATHER\[raid\.weather\] \|\| WEATHER\.clear\)\.noise/.test(html));
+ok('光照半径按 sightK 缩放', /var sk = sightK\(raid\), lr = 310 \* sk, fr = 350 \* sk/.test(html));
+ok('丧尸视线按 sightK 缩放', /d < z\.t\.vision \* sightK\(raid\)/.test(html));
+
 console.log('weather_check PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);
