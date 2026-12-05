@@ -25,6 +25,10 @@ canvas#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:
 .stat span{width:34px;text-align:right;font-size:11px;color:#8d9a84}
 #hudTop{position:absolute;right:18px;top:206px;text-align:right;font-size:12px;color:#b9c6ac;line-height:1.7}
 #hudObjective{color:#dfe8cd;border-right:2px solid #7a9a4a;padding-right:8px;max-width:min(520px,42vw);line-height:1.6}
+#hudWeather{color:#a9bdcf;font-size:11px;letter-spacing:1px;margin-bottom:2px}
+#hudWeather.rain{color:#9fc6e8}
+#hudWeather.storm{color:#d3b0f0}
+#hudWeather.fog{color:#cdd4c6}
 #hudLog{position:absolute;left:18px;bottom:158px;width:330px;max-height:216px;overflow:hidden;display:flex;flex-direction:column;gap:3px;
   font-size:12px;color:#a9b7a0}
 #hudLog div{opacity:.9}
@@ -173,6 +177,7 @@ th{color:#8b9a7f;font-weight:400;font-size:11px}
     <div class="stat"><b>装备</b><div class="track"><i id="vGear"></i></div><span id="tGear">100</span></div>
   </div>
   <div id="hudTop">
+    <div id="hudWeather">天气 —</div>
     <div id="hudObjective">目标</div>
     <div id="hudTime"></div>
   </div>
@@ -311,6 +316,7 @@ var MAPS = {
   suburb: {
     id: 'suburb', n: '郊区住宅', d: '住宅区安静得反常：声音传不远，尸群补员也慢——适合练潜行与听声辨位。',
     zmin: 16, zmax: 26, loot: 1, exits: 2, risk: '低', spawnGap: 30, noiseMul: 0.55, mech: '潜行 · 噪音传播 -45%',
+    weather: { clear: 0.55, rain: 0.30, fog: 0.10, storm: 0.05 },
     containers: 26, noteMax: 2, timeLimit: 300,
     ztype: { walker: 0.44, runner: 0.14, crawler: 0.20, dog: 0.09, slow: 0.10, brute: 0.03 },
     btype: { home: 0.55, store: 0.25, school: 0.08, fire: 0.06, police: 0.04, hospital: 0.02 }
@@ -318,6 +324,7 @@ var MAPS = {
   city: {
     id: 'city', n: '商业区', d: '货架与仓储物资远比别处丰富——高档货不小概率出现在货柜里，但尸群密度不低。',
     zmin: 22, zmax: 32, loot: 1.35, exits: 2, risk: '中', spawnGap: 22, uncommonChance: 0.18, mech: '搜刮 · 罕见物资 18%',
+    weather: { clear: 0.30, rain: 0.40, fog: 0.20, storm: 0.10 },
     containers: 34, noteMax: 3, timeLimit: 360,
     ztype: { walker: 0.30, runner: 0.24, crawler: 0.16, dog: 0.14, slow: 0.10, brute: 0.06 },
     btype: { store: 0.34, home: 0.28, hospital: 0.10, police: 0.10, fire: 0.08, school: 0.10 }
@@ -325,6 +332,7 @@ var MAPS = {
   hospital: {
     id: 'hospital', n: '市立医院', d: '药品充足，但这里的伤口污染得更快——被打一下，感染就压不下去。疾行者比例极高。',
     zmin: 26, zmax: 40, loot: 1.5, exits: 2, risk: '高', spawnGap: 16, infectMul: 1.5, mech: '感染 · 伤口污染 ×1.5',
+    weather: { clear: 0.28, rain: 0.22, fog: 0.38, storm: 0.12 },
     containers: 32, noteMax: 3, medBonus: true, timeLimit: 390,
     ztype: { walker: 0.24, runner: 0.30, crawler: 0.16, dog: 0.12, slow: 0.10, brute: 0.08 },
     btype: { hospital: 0.50, home: 0.18, store: 0.16, police: 0.06, fire: 0.06, school: 0.04 }
@@ -332,10 +340,22 @@ var MAPS = {
   military: {
     id: 'military', n: '军事基地', d: '只有一条撤离通道，任何动静都会传遍整座基地——但步枪、防弹背心与血清就躺在军械箱里。',
     zmin: 30, zmax: 36, loot: 2.0, exits: 1, risk: '极高', spawnGap: 23, rareChance: 0.2, noiseMul: 1.25, mech: '高压 · 稀有军械 20%',
+    weather: { clear: 0.18, rain: 0.27, fog: 0.20, storm: 0.35 },
     containers: 34, noteMax: 2, timeLimit: 420,
     ztype: { walker: 0.22, runner: 0.28, crawler: 0.10, dog: 0.12, slow: 0.04, brute: 0.24 },
     btype: { store: 0.32, police: 0.22, fire: 0.16, hospital: 0.14, school: 0.08, home: 0.08 }
   }
+};
+
+/* ---------- 天气配置 ----------
+   weather 权重写在各地图配置里；rain=雨幕强度，fog=雾浓度，sight=可视半径系数，
+   noise=噪音传播系数（雨声掩盖脚步）。天气在每次出击开始时按权重随机抽取。
+*/
+var WEATHER = {
+  clear: { id: 'clear', n: '晴朗', icon: '晴', d: '视野清晰，声音正常传播。', rain: 0, fog: 0, lightning: false, sight: 1, noise: 1, color: '#9fc48a' },
+  rain:  { id: 'rain',  n: '降雨', icon: '雨', d: '雨幕遮挡视线，雨声掩盖脚步。', rain: 0.75, fog: 0.18, lightning: false, sight: 0.88, noise: 0.82, color: '#7fa8c9' },
+  storm: { id: 'storm', n: '雷雨', icon: '雷', d: '暴雨与闪电交替，视线与听觉都受干扰。', rain: 1, fog: 0.28, lightning: true, sight: 0.76, noise: 0.72, color: '#c9a2e8' },
+  fog:   { id: 'fog',   n: '浓雾', icon: '雾', d: '白雾压低可见距离，远处动静难辨。', rain: 0, fog: 0.72, lightning: false, sight: 0.62, noise: 0.92, color: '#b9c6ac' }
 };
 
 /* ---------- 制作配方 ---------- */
@@ -1274,6 +1294,8 @@ function burst(x, y, n, c, spd) {
 function startRaid(mapId) {
   var b = G.base, cfg = MAPS[mapId];
   if (!cfg) return false;
+  var weatherId = pickWeather(cfg);
+  var weather = WEATHER[weatherId] || WEATHER.clear;
   var m = genMap(cfg);
   injectKeyItems(m, cfg);
 
@@ -1342,7 +1364,8 @@ function startRaid(mapId) {
     phase: 'explore', time: 0, kills: 0, lootValue: 0, timeLimit: cfg.timeLimit,
     log: [], flowTimer: 0, spawnTimer: 0, wave: 0, homeCd: 0, timeout: false,
     extracting: null, exitCount: 0, msg: '', shake: 0, startedAt: 0,
-    searched: 0, objective: '搜索物资并寻找撤离点'
+    searched: 0, objective: '搜索物资并寻找撤离点',
+    weather: weatherId
   };
   G.raid = raid;
 
@@ -1368,6 +1391,7 @@ function startRaid(mapId) {
   raid.guide = (b.tutorial.done ? '' : '新手引导①：WASD 移动，Shift 冲刺；靠近容器长按 E 搜刮。');
 
   addLog('已进入 ' + cfg.n + '。' + cfg.d);
+  addLog('天气：' + weather.n + '。' + weather.d);
   addLog('撤离点数量：' + m.exits.length + '。靠近后按 E 呼叫撤离。');
   showScreen('raid');
   return true;
@@ -1380,6 +1404,20 @@ function pickWeight(tbl, fallback) {
   var r = Math.random() * tot;
   for (k in tbl) { if (tbl[k] <= 0) continue; r -= tbl[k]; if (r <= 0) return k; }
   return fallback;
+}
+
+/* 按地图权重抽天气；缺配置/权重非法时回退晴朗 */
+function pickWeather(cfg) {
+  var id = pickWeight((cfg && cfg.weather) || {}, 'clear');
+  return WEATHER[id] ? id : 'clear';
+}
+/* 选图页展示天气倾向：按概率降序，最多列三项 */
+function weatherTendency(cfg) {
+  var w = (cfg && cfg.weather) || {}, arr = [], k;
+  for (k in w) if (WEATHER[k] && w[k] > 0) arr.push({ id: k, p: w[k] });
+  arr.sort(function (a, b) { return b.p - a.p; });
+  if (!arr.length) return '晴朗';
+  return arr.slice(0, 3).map(function (x) { return WEATHER[x.id].n + ' ' + Math.round(x.p * 100) + '%'; }).join(' · ');
 }
 
 function pickZType(cfg) {
@@ -4791,6 +4829,7 @@ UI.map = function (b) {
       (locked ? '<span class="tag" style="color:#e08a5a">未解锁</span>' : '') + '</h3>' +
       '<div class="muted">' + cfg.d + '</div>' +
       '<div class="muted" style="margin-top:6px">丧尸 ' + cfg.zmin + '-' + cfg.zmax + ' · 撤离点 ' + cfg.exits + ' · 物资系数 ' + cfg.loot + '</div>' +
+      '<div class="muted" style="margin-top:4px;color:#9fb4c4">天气概率：' + weatherTendency(cfg) + '</div>' +
       '<div class="row" style="margin-top:10px">' + (locked ?
         '<button class="btn" disabled>需要门卡</button>' :
         '<button class="btn primary" data-act="go" data-val="' + mk + '">进入</button>') + '</div></div>';
@@ -5072,6 +5111,14 @@ function updateHud(dt) {
     if (raid.searched >= 1) { raid.guide = '新手引导②：搜到东西了。看着上方的撤离点提示，靠近绿点长按 E 呼叫撤离。'; }
     if (raid.phase === 'extracting') { raid.guide = '新手引导③：坚守撤离点，撑过倒计时！'; G.base.tutorial.done = 1; save(); }
   } else raid.guide = '';
+
+  /* 天气状态：右上角独立一行，不遮挡目标文字 */
+  var wpEl = document.getElementById('hudWeather');
+  if (wpEl) {
+    var wid = raid.weather || 'clear', wcfg = WEATHER[wid] || WEATHER.clear;
+    wpEl.textContent = '天气 ' + wcfg.icon + ' · ' + wcfg.n;
+    wpEl.className = wid === 'clear' ? '' : wid;
+  }
 
   /* 搜刮进度就近显示：右上角保留状态文字、剥离百分比；百分比与进度条只出现在底部操作提示内 */
   var progInfo = null;
@@ -5967,7 +6014,7 @@ function initMenuFx() {
 /* ---------- 对外测试接口 ---------- */
 var API_VERSION = '1.3.1';
 var API = {
-  G: G, MAPS: MAPS, ITEMS: ITEMS, WEAPONS: WEAPONS, ZT: ZT, NOTES: NOTES, RECIPES: RECIPES,
+  G: G, MAPS: MAPS, WEATHER: WEATHER, ITEMS: ITEMS, WEAPONS: WEAPONS, ZT: ZT, NOTES: NOTES, RECIPES: RECIPES,
   BUILDS: BUILDS, SKILLS: SKILLS, TILE: TILE, MAPW: MAPW, MAPH: MAPH,
   newGame: function () { G.base = newBase(); return G.base; },
   startRaid: startRaid,
@@ -6047,6 +6094,8 @@ Object.assign(API, {
   layoutBuilding: layoutBuilding,
   pickZType: pickZType,
   pickBType: pickBType,
+  pickWeather: pickWeather,
+  weatherTendency: weatherTendency,
   drawZombieBody: drawZombieBody,
   spawnZombie: spawnZombie,
   hurtZombie: hurtZombie,
