@@ -32,8 +32,12 @@ for (let i = 0; i < 40; i++) {
 }
 const page = tabs.find(t => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
-const pend = new Map(); let mid = 0;
-ws.addEventListener("message", e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } });
+const pend = new Map(); let mid = 0; const exceptions = [];
+ws.addEventListener("message", e => {
+  const m = JSON.parse(e.data);
+  if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') exceptions.push(m.params?.exceptionDetails?.text || 'exception');
+});
 await new Promise(r => ws.addEventListener("open", r));
 const send = (method, params = {}) => new Promise(res => { const i = ++mid; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
 const evalJS = async expr => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
@@ -136,6 +140,26 @@ const ind = JSON.parse(await evalJS(`(function(){
 console.log('indoor', JSON.stringify(ind));
 ok('室内状态屏蔽雨/闪', ind.indoor === true && ind.drops === 0 && ind.lightning === false && ind.flash === 0);
 await shoot('weather_stage2_indoor.png');
+
+/* ---- 阶段 9.3：真实浏览器天气音层启停与无异常 ---- */
+const exBefore = exceptions.length;
+const audio = JSON.parse(await evalJS(`(function(){
+  var u=GAME.sfxUnlock();
+  GAME.sfxSetWeather('storm',false);
+  GAME.newGame();GAME.startRaid('city');GAME.raid.weather='rain';GAME.step(0.05);
+  var a=GAME.sfxWeatherState();
+  GAME.sfxSetWeather('fog',true);
+  var b=GAME.sfxWeatherState();
+  GAME.sfxStopWeather();
+  var c=GAME.sfxWeatherState();
+  return JSON.stringify({unlocked:u,rain:a,fogIndoor:b,stopped:c});
+})()`));
+console.log('weather audio', JSON.stringify(audio));
+ok('浏览器音频解锁成功', audio.unlocked === true);
+ok('局内雨声层激活', audio.rain.id === 'rain' && audio.rain.active === true, JSON.stringify(audio.rain));
+ok('室内雾声衰减且无雷', audio.fogIndoor.id === 'fog' && audio.fogIndoor.indoor === true && audio.fogIndoor.volume < 0.04, JSON.stringify(audio.fogIndoor));
+ok('离开后天气层可停止', audio.stopped.active === false && audio.stopped.id === null);
+ok('音频切换无脚本异常', exceptions.length === exBefore, exceptions.slice(exBefore).join(' | '));
 
 console.log('TOTAL PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);

@@ -1929,6 +1929,8 @@ var SFX = (function () {
   var BGM_ON = false, bgmNodes = null;
   /* 双曲目：menu=主菜单主题曲，raid=游戏内环境音；UNLOCKED 记录是否已通过真实手势解锁 */
   var UNLOCKED = false, BGM_MODE = 'menu', BGM_MODE_ACTIVE = null, BGM_WANT = null;
+  /* 天气环境层：独立循环噪声 + 雷雨定时闷雷；绝不重建 BGM 节点 */
+  var wxNodes = null, wxId = null, wxIndoor = false, wxTimer = null, wxWant = null;
 
   function ensure() {
     if (ready) {
@@ -2025,6 +2027,27 @@ var SFX = (function () {
     nodes.timer2 = setTimeout(function () { motifStep(nodes); }, delay || 700);
   }
 
+  /* 天气环境层：先停旧层再建新层，BGM 的 drone/风声/心跳完全不重建 */
+  function stopWeatherNodes() {
+    if (wxTimer) { clearTimeout(wxTimer); wxTimer = null; }
+    if (wxNodes) {
+      try { wxNodes.src.stop(); } catch (e) {}
+      try { wxNodes.filter.disconnect(); } catch (e) {}
+      try { wxNodes.gain.disconnect(); } catch (e) {}
+      wxNodes = null;
+    }
+    wxId = null;
+  }
+  function thunderRoll() {
+    if (!wxNodes || wxId !== 'storm') return;
+    try {
+      tone(46 + Math.random() * 12, 0.9, 'sine', 0.11, 28);
+      noise(0.5, 0.15, 110);
+      setTimeout(function () { noise(0.7, 0.07, 70); tone(38, 1.0, 'sine', 0.07, 26); }, 170);
+    } catch (e) {}
+    wxTimer = setTimeout(thunderRoll, 6500 + Math.random() * 6500);
+  }
+
   return {
     ensure: ensure, sync: sync,
     click: function () { if (!gate('click', 40)) return; tone(520, 0.05, 'square', 0.12, 380); },
@@ -2037,6 +2060,39 @@ var SFX = (function () {
       if (n > 700) { noise(0.22, 0.10, 180); tone(58, 0.18, 'sine', 0.08, 34); }
     },
     bgmState: function () { return BGM_ON; },
+    /* 天气层：id 为 clear/null 时静默；室内把雨声压到 35% 且不打雷 */
+    weather: function (id, indoor) {
+      indoor = !!indoor;
+      if (!id || id === 'clear') { wxWant = null; stopWeatherNodes(); return true; }
+      if (!WEATHER[id]) return false;
+      if (!UNLOCKED) { wxWant = { id: id, indoor: indoor }; return false; }
+      if (!ensure()) return false;
+      if (wxId === id && wxIndoor === indoor && wxNodes) return true;
+      stopWeatherNodes();
+      wxId = id; wxIndoor = indoor;
+      var vol = (id === 'storm' ? 0.085 : id === 'rain' ? 0.065 : 0.035) * (indoor ? 0.35 : 1);
+      try {
+        var len = Math.floor(ctx.sampleRate * 3);
+        var buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+        for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (0.7 + 0.3 * Math.sin(i / len * Math.PI * 2));
+        var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+        var flt = ctx.createBiquadFilter();
+        flt.type = id === 'fog' ? 'lowpass' : 'bandpass';
+        flt.frequency.value = id === 'fog' ? 420 : (id === 'storm' ? 1100 : 1500);
+        flt.Q.value = 0.45;
+        var g = ctx.createGain(); g.gain.value = vol;
+        src.connect(flt); flt.connect(g); g.connect(gBgm);
+        src.start(ctx.currentTime);
+        wxNodes = { src: src, filter: flt, gain: g, vol: vol };
+      } catch (e) { wxNodes = null; }
+      if (id === 'storm' && !indoor) wxTimer = setTimeout(thunderRoll, 1200 + Math.random() * 1600);
+      return true;
+    },
+    stopWeather: function () { wxWant = null; stopWeatherNodes(); },
+    weatherState: function () {
+      return { id: wxId, indoor: wxIndoor, active: !!wxNodes, volume: wxNodes ? wxNodes.vol : 0,
+        thunder: !!wxTimer, want: wxWant ? wxWant.id : null };
+    },
     melee: function (kind) {
       if (!gate('melee', 70)) return;
       /* 挥空：短促风声 */
@@ -2103,6 +2159,7 @@ var SFX = (function () {
       var ok = ensure();
       try { if (ctx && ctx.state === 'suspended' && ctx.resume) ctx.resume(); } catch (e) {}
       if (ok && BGM_WANT) { var w = BGM_WANT; BGM_WANT = null; try { SFX.bgm(w.on, w.mode); } catch (e) {} }
+      if (ok && wxWant) { var ww = wxWant; wxWant = null; try { SFX.weather(ww.id, ww.indoor); } catch (e) {} }
       return ok;
     },
     isUnlocked: function () { return UNLOCKED; },
@@ -4438,6 +4495,8 @@ function showScreen(name) {
   if (typeof SFX !== 'undefined') {
     var __bgmMode = (name === 'raid' || name === 'bag' || name === 'pause') ? 'raid' : 'menu';
     SFX.bgm(name === 'menu' || name === 'raid' || name === 'bag' || name === 'pause' || name === 'hub' || name === 'craft' || name === 'build' || name === 'map' || name === 'loadout' || name === 'stash' || name === 'skills' || name === 'lootResult', __bgmMode);
+    /* 搜刮弹窗/背包/暂停只是局内覆盖层，天气层保持不断；真正离开突袭才停 */
+    if (name !== 'raid' && name !== 'lootResult' && name !== 'bag' && name !== 'pause') SFX.stopWeather();
   }
   /* 只在主菜单铺电影感背景动画；其它界面停表，绝不占用游戏帧预算 */
   try { setMenuBgActive(name === 'menu'); } catch (e) {}
@@ -5152,6 +5211,8 @@ function setBar(id, tid, v, max, suffix) {
 function updateHud(dt) {
   if (!hudEl || G.screen !== 'raid' || !G.raid) return;
   var raid = G.raid, p = raid.p;
+  /* 天气音层不等 HUD 节流：状态一变立刻同步，同状态内部幂等 */
+  SFX.weather(raid.weather || 'clear', playerIndoor(raid));
   setBar('vHp', 'tHp', p.hp, p.maxHp);
   setBar('vStam', 'tStam', p.stam, p.maxStam);
   setBar('vHun', 'tHun', p.hunger, 100);
@@ -6152,6 +6213,9 @@ var API = {
   hitMarkCount: function () { return HITMARK.count; },
   sfxUnlock: function () { return SFX.unlock(); },
   sfxUnlocked: function () { return SFX.isUnlocked(); },
+  sfxWeatherState: function () { return SFX.weatherState(); },
+  sfxSetWeather: function (id, indoor) { return SFX.weather(id, indoor); },
+  sfxStopWeather: function () { SFX.stopWeather(); },
   sfxBgmMode: function () { return SFX.bgmMode(); },
   sfxLockedWant: function () { return SFX.bgmWanted(); },
   audioGestureBound: function () { return AUDIO_GESTURE_BOUND; },
