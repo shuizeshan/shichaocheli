@@ -88,5 +88,54 @@ const mp = JSON.parse(await evalJS(GEO));
 ok('选图页天气概率可见', mp.mapHasProb === true);
 await shoot('weather_stage1_map.png');
 
+/* ---- 阶段 9.2：真实画布像素差异 + 绘制性能 ---- */
+await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 860, deviceScaleFactor: 1, mobile: false });
+await send("Page.navigate", { url: GAME_URL });
+await sleep(1800);
+await evalJS("(function(){GAME.newGame();GAME.startRaid('suburb');return 1})()");
+await sleep(200);
+for (const [wid, file] of [['rain', 'weather_stage2_rain.png'], ['fog', 'weather_stage2_fog.png'], ['storm', 'weather_stage2_storm_normal.png']]) {
+  await evalJS(`(function(){var r=GAME.raid;r.weather='${wid}';r.time=4.5;GAME.render();return 1})()`);
+  await shoot(file);
+}
+const V = await evalJS(`(function(){
+  function sample(){
+    var cv=document.getElementById('cv'), g=cv.getContext('2d');
+    var d=g.getImageData(0,0,cv.width,cv.height).data, step=Math.max(16,Math.floor(d.length/4/4000))*4;
+    var n=0,sum=0;
+    for(var i=0;i<d.length;i+=step){sum+=(d[i]+d[i+1]+d[i+2])/3;n++}
+    return Math.round(sum/n*100)/100;
+  }
+  var r=GAME.raid,out={};
+  ['clear','rain','fog','storm'].forEach(function(id){r.weather=id;r.time=4.5;GAME.render();out[id]=sample()});
+  var ft=0;
+  for(var i=0;i<800;i++){if(GAME.weatherFlashAt(i*0.05,true)>0.2){ft=i*0.05;break}}
+  r.weather='storm';r.time=ft;GAME.render();out.stormFlash=sample();out.flashAt=ft;
+  var g=document.getElementById('cv').getContext('2d'), t0=performance.now();
+  for(var k=0;k<60;k++) GAME.drawWeather(g,r,window.innerWidth,window.innerHeight);
+  out.ms=Math.round((performance.now()-t0)/60*1000)/1000;
+  out.state=GAME.weatherVisualState();
+  return JSON.stringify(out);
+})()`);
+const v = JSON.parse(V);
+console.log('weather pixel', JSON.stringify(v));
+ok('雨幕改变画面像素', v.rain > v.clear, v.clear + ' -> ' + v.rain);
+ok('浓雾明显提亮画面', v.fog > v.clear + 1, v.clear + ' -> ' + v.fog);
+ok('闪电瞬时提亮画面', v.stormFlash > v.storm + 2, v.storm + ' -> ' + v.stormFlash);
+ok('雷雨状态绘制 160 条雨丝', v.state.drops === 160, JSON.stringify(v.state));
+ok('160 雨丝绘制 <2ms/帧', v.ms < 2, v.ms + 'ms');
+await shoot('weather_stage2_storm.png');
+
+/* 室内屏蔽：进入建筑后即使雷雨也不下雨 */
+const ind = JSON.parse(await evalJS(`(function(){
+  var r=GAME.raid,b=r.map.buildings.find(function(x){return x&&x.w>2&&x.h>2});
+  b.visited=true;r.p.x=(b.x+1.5)*GAME.TILE;r.p.y=(b.y+1.5)*GAME.TILE;
+  r.weather='storm';r.time=4.5;GAME.render();
+  return JSON.stringify(GAME.weatherVisualState());
+})()`));
+console.log('indoor', JSON.stringify(ind));
+ok('室内状态屏蔽雨/闪', ind.indoor === true && ind.drops === 0 && ind.lightning === false && ind.flash === 0);
+await shoot('weather_stage2_indoor.png');
+
 console.log('TOTAL PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);

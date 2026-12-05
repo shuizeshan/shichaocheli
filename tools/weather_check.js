@@ -115,5 +115,45 @@ ok('HUD 存在天气节点', /id="hudWeather"/.test(html));
 ok('HUD 天气设置文本', /wpEl\.textContent = '天气 ' \+ wcfg\.icon/.test(html));
 ok('天气配色样式已加入', /#hudWeather\.storm\{color:#d3b0f0\}/.test(html) && /#hudWeather\.fog\{color:/.test(html));
 
+/* ---- 阶段 9.2 视觉渲染 ---- */
+ok('雨丝上限 160 条', G.WEATHER_DROPS === 160);
+ok('非雷雨无闪电', [0, 4, 5, 8, 12].every(t => G.weatherFlashAt(t, false) === 0));
+let flashHits = 0;
+for (let t = 0; t < 24; t += 0.05) if (G.weatherFlashAt(t, true) > 0) flashHits++;
+ok('雷雨存在短闪窗口', flashHits > 0 && flashHits < 120, flashHits + ' 帧');
+
+G.newGame();
+G.startRaid('suburb');
+const vs = {};
+for (const id of ['clear', 'rain', 'storm', 'fog']) {
+  G.raid.weather = id;
+  G.raid.time = 4.5;
+  vs[id] = G.weatherVisualState();
+}
+ok('晴朗无雨无雾无闪电', vs.clear.rain === 0 && vs.clear.fog === 0 && vs.clear.drops === 0 && vs.clear.lightning === false);
+ok('降雨绘制 160 条雨丝', vs.rain.drops === 160 && vs.rain.rain > 0);
+ok('雷雨带闪电', vs.storm.lightning === true && vs.storm.drops === 160);
+ok('浓雾无雨但雾最重', vs.fog.drops === 0 && vs.fog.fog > vs.rain.fog && vs.fog.fog > vs.storm.fog);
+ok('视觉状态不在室内', Object.keys(vs).every(k => vs[k].indoor === false));
+
+/* 室内：把玩家放进一栋已探明建筑的内部格 */
+G.raid.weather = 'storm';
+const b = G.raid.map.buildings.find(b2 => b2 && b2.w > 2 && b2.h > 2);
+if (b) {
+  b.visited = true;
+  G.raid.p.x = (b.x + 1.5) * G.TILE;
+  G.raid.p.y = (b.y + 1.5) * G.TILE;
+}
+const iv = G.weatherVisualState();
+ok('室内判定真实生效', iv.indoor === true, JSON.stringify(iv));
+ok('室内屏蔽雨丝与闪电', iv.drops === 0 && iv.lightning === false && iv.flash === 0);
+ok('室内雾浓度削减到 35%', Math.abs(iv.fog - vs.storm.fog * 0.35) < 1e-9, iv.fog + ' vs ' + vs.storm.fog);
+
+/* 源码断言：渲染挂点与顺序 */
+ok('天气绘制挂在光照之后', /ctx\.setTransform\(DPR, 0, 0, DPR, 0, 0\);\s*\}\s*[\s\S]{0,80}drawWeather\(ctx, raid, W, H\)/.test(html));
+ok('雨丝循环上限为配置常量', /for \(var i = 0; i < WEATHER_DROPS; i\+\+\)/.test(html));
+ok('室内屏蔽写在雨绘制条件里', /w\.rain > 0 && !indoor/.test(html));
+ok('闪电仅在雷雨触发', /weatherFlashAt\(t, !!w\.lightning\)/.test(html));
+
 console.log('weather_check PASS=' + pass + ' FAIL=' + fail);
 process.exit(fail ? 1 : 0);

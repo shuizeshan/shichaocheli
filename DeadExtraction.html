@@ -2847,6 +2847,15 @@ function buildingAt(tx, ty) {
   return bi ? (m.buildings[bi - 1] || null) : null;
 }
 
+/* 玩家是否处在已探明建筑内部（与 updateSeen 的室内判定一致）：用于屏蔽雨幕与削弱雾 */
+function playerIndoor(raid) {
+  if (!raid || !raid.p || !raid.map) return false;
+  var b = buildingAt(Math.floor(raid.p.x / TILE), Math.floor(raid.p.y / TILE));
+  if (!b || !b.visited) return false;
+  var tx = Math.floor(raid.p.x / TILE), ty = Math.floor(raid.p.y / TILE);
+  return tx > b.x && tx < b.x + b.w - 1 && ty > b.y && ty < b.y + b.h - 1;
+}
+
 /* 探索：室外只记视野内地表；未进入的建筑只记轮廓，不揭示内部；进入后揭示全貌 */
 function updateSeen(dt) {
   var raid = G.raid;
@@ -3497,6 +3506,67 @@ function drawHeldWeapon(g, p, wid, w) {
   }
 }
 
+/* ---------- 天气渲染：屏幕空间，画在光照遮罩之上、HUD 之下 ----------
+   雨丝无状态：按索引哈希铺满屏幕并随时间下落/漂移，160 条固定上限，避免逐帧分配对象。
+   雾用径向渐变保留玩家附近可读性；室内屏蔽雨并把雾压到 35%。
+   闪电按 8 秒周期 + 哈希偏移触发，只在雷雨且室外出现。
+*/
+var WEATHER_DROPS = 160;
+function weatherFlashAt(time, storm) {
+  if (!storm) return 0;
+  var cycle = Math.floor(time / 8);
+  var off = 3.2 + (((cycle * 2654435761) >>> 0) / 4294967295) * 3.2;
+  var d = time - cycle * 8 - off;
+  return (d >= 0 && d < 0.22) ? (1 - d / 0.22) * 0.28 : 0;
+}
+function drawWeather(ctx2, raid, W, H) {
+  var w = WEATHER[raid.weather] || WEATHER.clear;
+  if (!w.rain && !w.fog && !w.lightning) return;
+  var indoor = playerIndoor(raid);
+  var t = raid.time || 0;
+  /* 雾：中心保留视野，边缘加重；室内削弱 */
+  var fog = w.fog * (indoor ? 0.35 : 1);
+  if (fog > 0.01) {
+    var fg = ctx2.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.14, W / 2, H / 2, Math.max(W, H) * 0.72);
+    fg.addColorStop(0, 'rgba(196,210,205,' + (0.05 * fog).toFixed(3) + ')');
+    fg.addColorStop(1, 'rgba(156,176,174,' + (0.46 * fog).toFixed(3) + ')');
+    ctx2.fillStyle = fg;
+    ctx2.fillRect(0, 0, W, H);
+  }
+  /* 雨：160 条短斜线，右上风偏 */
+  if (w.rain > 0 && !indoor) {
+    ctx2.save();
+    ctx2.strokeStyle = 'rgba(178,204,224,' + (0.10 + w.rain * 0.20).toFixed(3) + ')';
+    ctx2.lineWidth = 1;
+    ctx2.beginPath();
+    for (var i = 0; i < WEATHER_DROPS; i++) {
+      var sp = 210 + (i % 7) * 34;
+      var x = (i * 137.51 + t * 46) % W;
+      var y = ((i * 71.37 + t * sp) % (H + 90)) - 45;
+      var len = 8 + (i % 5) * 3;
+      ctx2.moveTo(x, y);
+      ctx2.lineTo(x - len * 0.22, y + len);
+    }
+    ctx2.stroke();
+    ctx2.restore();
+  }
+  /* 闪电：极短全屏白闪 + 一道折线，室内屏蔽 */
+  var flash = indoor ? 0 : weatherFlashAt(t, !!w.lightning);
+  if (flash > 0) {
+    ctx2.fillStyle = 'rgba(206,222,244,' + flash.toFixed(3) + ')';
+    ctx2.fillRect(0, 0, W, H);
+    var bx = (Math.floor(t / 8) * 193 % Math.max(1, W - 180)) + 90;
+    ctx2.strokeStyle = 'rgba(228,238,255,' + Math.min(0.7, flash * 1.4).toFixed(3) + ')';
+    ctx2.lineWidth = 2;
+    ctx2.beginPath();
+    ctx2.moveTo(bx, 0);
+    ctx2.lineTo(bx - 14, H * 0.17);
+    ctx2.lineTo(bx + 8, H * 0.31);
+    ctx2.lineTo(bx - 6, H * 0.46);
+    ctx2.stroke();
+  }
+}
+
 function render() {
   if (!ctx) return;
   var raid = G.raid;
@@ -3893,6 +3963,9 @@ function render() {
     ctx.drawImage(lightCv, 0, 0);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   }
+
+  /* 天气覆盖层：光照之后、方向指示之前；室内自动屏蔽雨幕 */
+  drawWeather(ctx, raid, W, H);
 
   /* 门：屋顶上的缺口本身就是门，不额外绘制方块/描边/箭头/光斑；仅贴近时给一行淡字 */
   if (m.buildings) {
@@ -6096,6 +6169,23 @@ Object.assign(API, {
   pickBType: pickBType,
   pickWeather: pickWeather,
   weatherTendency: weatherTendency,
+  playerIndoor: playerIndoor,
+  drawWeather: drawWeather,
+  weatherFlashAt: weatherFlashAt,
+  WEATHER_DROPS: WEATHER_DROPS,
+  weatherVisualState: function () {
+    var raid = G.raid;
+    if (!raid) return null;
+    var w = WEATHER[raid.weather] || WEATHER.clear, indoor = playerIndoor(raid);
+    return {
+      id: w.id, indoor: indoor,
+      rain: indoor ? 0 : w.rain, fog: w.fog * (indoor ? 0.35 : 1),
+      lightning: !indoor && !!w.lightning,
+      flash: indoor ? 0 : weatherFlashAt(raid.time || 0, !!w.lightning),
+      drops: (w.rain > 0 && !indoor) ? WEATHER_DROPS : 0,
+      sight: w.sight, noise: w.noise
+    };
+  },
   drawZombieBody: drawZombieBody,
   spawnZombie: spawnZombie,
   hurtZombie: hurtZombie,
